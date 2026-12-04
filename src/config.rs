@@ -50,7 +50,23 @@ impl Default for UiConfig {
     }
 }
 
+/// Tope de los intervalos de refresco y del timeout, en segundos. Un valor
+/// mayor casi siempre es un error de tipeo (p. ej. `21111` por `2`) que deja
+/// la lista de instancias congelada durante horas.
+pub const MAX_SECS: u64 = 3600;
+
 impl Config {
+    /// Acota a `1..=MAX_SECS` los valores que vienen de un archivo escrito a
+    /// mano o por una versión anterior que no validaba el rango.
+    fn sanitized(mut self) -> Self {
+        let clamp = |v: u64| v.clamp(1, MAX_SECS);
+        self.poll.instances_secs = clamp(self.poll.instances_secs);
+        self.poll.resources_secs = clamp(self.poll.resources_secs);
+        self.poll.inventory_secs = clamp(self.poll.inventory_secs);
+        self.ui.command_timeout_secs = clamp(self.ui.command_timeout_secs);
+        self
+    }
+
     /// `Ok(None)` significa "no hay config en ningún lado": se usan los valores
     /// por defecto sin correr ningún asistente — a diferencia de las credenciales
     /// de AMI, acá no hay nada que el usuario deba cargar a mano para arrancar.
@@ -62,7 +78,7 @@ impl Config {
             .wrap_err_with(|| format!("no se pudo leer la config en {}", path.display()))?;
         let config: Config = toml::from_str(&raw)
             .wrap_err_with(|| format!("config inválida en {}", path.display()))?;
-        Ok(Some(config))
+        Ok(Some(config.sanitized()))
     }
 
     pub fn save(&self) -> Result<PathBuf> {
@@ -163,6 +179,10 @@ pub struct ConfigForm {
     pub language: Lang,
     pub error: Option<String>,
     tick_rate_ms: u64,
+    /// El campo enfocado todavía muestra el valor precargado: el primer
+    /// dígito lo reemplaza en vez de agregarse al final (antes, tipear `5`
+    /// sobre un `2` dejaba `25`).
+    pristine: bool,
 }
 
 impl ConfigForm {
@@ -175,6 +195,7 @@ impl ConfigForm {
             language: config.ui.language,
             error: None,
             tick_rate_ms: config.ui.tick_rate_ms,
+            pristine: true,
         }
     }
 
@@ -210,10 +231,12 @@ impl ConfigForm {
             KeyCode::Esc => ConfigOutcome::Cancel,
             KeyCode::Up => {
                 self.focus = (self.focus + ConfigField::ALL.len() - 1) % ConfigField::ALL.len();
+                self.pristine = true;
                 ConfigOutcome::None
             }
             KeyCode::Down => {
                 self.focus = (self.focus + 1) % ConfigField::ALL.len();
+                self.pristine = true;
                 ConfigOutcome::None
             }
             KeyCode::Left | KeyCode::Right if self.field() == ConfigField::Language => {
@@ -222,11 +245,15 @@ impl ConfigForm {
             }
             KeyCode::Backspace if self.field() != ConfigField::Language => {
                 let field = self.field();
+                self.pristine = false;
                 self.value_mut(field).pop();
                 ConfigOutcome::None
             }
             KeyCode::Char(c) if c.is_ascii_digit() && self.field() != ConfigField::Language => {
                 let field = self.field();
+                if std::mem::take(&mut self.pristine) {
+                    self.value_mut(field).clear();
+                }
                 self.value_mut(field).push(c);
                 ConfigOutcome::None
             }
@@ -243,6 +270,10 @@ impl ConfigForm {
                 .and_then(|v| {
                     if v == 0 {
                         Err(i18n::t(lang, Key::ConfigErrZeroTemplate).replacen("{}", label, 1))
+                    } else if v > MAX_SECS {
+                        Err(i18n::t(lang, Key::ConfigErrTooLargeTemplate)
+                            .replacen("{}", label, 1)
+                            .replacen("{}", &MAX_SECS.to_string(), 1))
                     } else {
                         Ok(v)
                     }
@@ -284,5 +315,50 @@ impl ConfigForm {
             },
         };
         ConfigOutcome::Save(Box::new(config))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn press(form: &mut ConfigForm, code: KeyCode) -> ConfigOutcome {
+        form.on_key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn el_primer_digito_reemplaza_el_valor_precargado() {
+        let mut form = ConfigForm::new(&Config::default());
+        assert_eq!(form.instances_secs, "2");
+        press(&mut form, KeyCode::Char('5'));
+        press(&mut form, KeyCode::Char('0'));
+        assert_eq!(form.instances_secs, "50");
+
+        // Backspace edita sobre lo que hay, sin reemplazar.
+        press(&mut form, KeyCode::Down);
+        press(&mut form, KeyCode::Backspace);
+        press(&mut form, KeyCode::Char('9'));
+        assert_eq!(form.inventory_secs, "39");
+    }
+
+    #[test]
+    fn rechaza_intervalos_fuera_de_rango() {
+        let mut form = ConfigForm::new(&Config::default());
+        for c in "21111".chars() {
+            press(&mut form, KeyCode::Char(c));
+        }
+        assert!(matches!(press(&mut form, KeyCode::Enter), ConfigOutcome::None));
+        assert!(form.error.is_some());
+    }
+
+    #[test]
+    fn acota_valores_absurdos_al_cargar() {
+        let raw = "[poll]\ninstances_secs = 21111\nresources_secs = 21111\ninventory_secs = 30\n\n[ui]\ntick_rate_ms = 250\ncommand_timeout_secs = 0\n";
+        let config: Config = toml::from_str(raw).unwrap();
+        let config = config.sanitized();
+        assert_eq!(config.poll.instances_secs, MAX_SECS);
+        assert_eq!(config.poll.inventory_secs, 30);
+        assert_eq!(config.ui.command_timeout_secs, 1);
     }
 }

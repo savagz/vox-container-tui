@@ -185,6 +185,7 @@ pub enum Key {
     ConfigFieldLanguageHint,
     ConfigErrInvalidTemplate,
     ConfigErrZeroTemplate,
+    ConfigErrTooLargeTemplate,
     ConfigSaved,
     ConfigSaveFailedTemplate,
 
@@ -725,6 +726,7 @@ fn pair(key: Key) -> (&'static str, &'static str) {
         ConfigFieldLanguageHint => ("idioma de la interfaz (◀▶ para cambiar)", "interface language (◀▶ to change)"),
         ConfigErrInvalidTemplate => ("{}: valor inválido", "{}: invalid value"),
         ConfigErrZeroTemplate => ("{}: no puede ser 0", "{}: cannot be 0"),
+        ConfigErrTooLargeTemplate => ("{}: el máximo es {} segundos", "{}: the maximum is {} seconds"),
         ConfigSaved => ("Configuración guardada.", "Settings saved."),
         ConfigSaveFailedTemplate => ("no se pudo guardar: {}", "could not save: {}"),
 

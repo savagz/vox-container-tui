@@ -94,8 +94,30 @@ pub async fn restart(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), 
     cli::run_ok(cli_bin, &["restart", name], timeout_secs).await
 }
 
-/// `lxc pause` congela; el des-congelado real es `lxc start` sobre una instancia
-/// `FROZEN` (LXD no tiene un verbo `unpause` separado).
+/// Argumentos para reanudar una instancia `FROZEN`: LXD no tiene verbo
+/// propio (se usa `start`), Incus sí documenta `resume`.
+pub fn resume_args(cli_bin: Cli, name: &str) -> Vec<String> {
+    let verb = match cli_bin {
+        Cli::Incus => "resume",
+        Cli::Lxc => "start",
+    };
+    vec![verb.to_string(), name.to_string()]
+}
+
+pub async fn resume(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    run_owned(cli_bin, &resume_args(cli_bin, name), timeout_secs).await
+}
+
+/// Verbo para crear una instancia sin arrancarla: `lxc init` en LXD;
+/// Incus lo renombró a `create` (su manpage no documenta `init`).
+pub fn create_stopped_verb(cli_bin: Cli) -> &'static str {
+    match cli_bin {
+        Cli::Incus => "create",
+        Cli::Lxc => "init",
+    }
+}
+
+/// `lxc pause` congela; para reanudar ver `resume`.
 pub async fn pause(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
     cli::run_ok(cli_bin, &["pause", name], timeout_secs).await
 }
@@ -110,7 +132,7 @@ pub async fn launch(
     run_owned(cli_bin, &launch_args("launch", image, name, opts), timeout_secs).await
 }
 
-/// Crea sin arrancar (`lxc init`) — útil cuando el usuario quiere setear límites
+/// Crea sin arrancar (`lxc init` / `incus create`) — útil cuando el usuario quiere setear límites
 /// antes del primer boot.
 pub async fn init_stopped(
     cli_bin: Cli,
@@ -119,7 +141,7 @@ pub async fn init_stopped(
     opts: &LaunchOptions,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &launch_args("init", image, name, opts), timeout_secs).await
+    run_owned(cli_bin, &launch_args(create_stopped_verb(cli_bin), image, name, opts), timeout_secs).await
 }
 
 pub async fn copy(cli_bin: Cli, src: &str, dst: &str, timeout_secs: u64) -> Result<(), LxcError> {
@@ -785,5 +807,13 @@ mod tests {
             device_override_args("voxpbx-01", "eth0", &pairs),
             v(&["config", "device", "override", "voxpbx-01", "eth0", "ipv4.address=10.0.0.10"])
         );
+    }
+
+    #[test]
+    fn crear_detenida_y_reanudar_usan_el_verbo_de_cada_backend() {
+        assert_eq!(create_stopped_verb(Cli::Lxc), "init");
+        assert_eq!(create_stopped_verb(Cli::Incus), "create");
+        assert_eq!(resume_args(Cli::Lxc, "web01"), v(&["start", "web01"]));
+        assert_eq!(resume_args(Cli::Incus, "web01"), v(&["resume", "web01"]));
     }
 }

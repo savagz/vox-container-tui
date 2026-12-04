@@ -36,6 +36,8 @@ pub enum PendingAction {
     ForceStop(String),
     Restart(String),
     Pause(String),
+    /// Reanuda una instancia `FROZEN` (`lxc start` / `incus resume`).
+    Resume(String),
     /// `start: false` crea la instancia detenida (`lxc init`) — para setear
     /// límites antes del primer boot.
     Launch { image: String, name: String, start: bool, opts: LaunchOptions },
@@ -724,7 +726,7 @@ impl App {
             AppAction::Restart => self.pending = Some(PendingAction::Restart(name)),
             AppAction::PauseToggle => {
                 self.pending = Some(match instance.status {
-                    InstanceStatus::Frozen => PendingAction::Start(name),
+                    InstanceStatus::Frozen => PendingAction::Resume(name),
                     InstanceStatus::Running => PendingAction::Pause(name),
                     _ => {
                         self.toast = Some((i18n::t(self.lang, Key::ToastPauseInvalid).to_string(), Status::Warning));

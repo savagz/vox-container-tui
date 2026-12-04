@@ -389,6 +389,10 @@ async fn execute_action(
             actions::stop(cli, &name, true, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionForceStoppedTemplate, &name)))
         }
+        PendingAction::Resume(name) => {
+            actions::resume(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionStartedTemplate, &name)))
+        }
         PendingAction::Restart(name) => {
             actions::restart(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionRestartedTemplate, &name)))
@@ -747,7 +751,7 @@ fn action_timeout(action: &PendingAction, base: u64) -> u64 {
 
 fn describe(lang: Lang, action: &PendingAction) -> &'static str {
     match action {
-        PendingAction::Start(_) => i18n::t(lang, Key::MainDescribeStart),
+        PendingAction::Start(_) | PendingAction::Resume(_) => i18n::t(lang, Key::MainDescribeStart),
         PendingAction::Stop(_) => i18n::t(lang, Key::MainDescribeStop),
         PendingAction::ForceStop(_) => i18n::t(lang, Key::MainDescribeForceStop),
         PendingAction::DetachNetwork { .. } => i18n::t(lang, Key::MainDescribeDetachNetwork),

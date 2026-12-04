@@ -307,6 +307,7 @@ pub enum Key {
     ToastChecksRerun,
     ToastAutoRefresh,
     ToastPauseInvalid,
+    ToastVolumeCustomOnly,
     ToastNameMismatch,
     ConfirmDeleteInstance,
     ConfirmRestoreSnapshot,
@@ -833,6 +834,10 @@ fn pair(key: Key) -> (&'static str, &'static str) {
         ToastPauseInvalid => (
             "sólo se puede pausar/reanudar una instancia corriendo o congelada",
             "you can only pause/resume a running or frozen instance",
+        ),
+        ToastVolumeCustomOnly => (
+            "sólo los volúmenes custom se borran, adjuntan o renombran a mano; los de instancia o imagen se gestionan desde su dueño",
+            "only custom volumes can be deleted, attached or renamed by hand; instance and image volumes are managed through their owner",
         ),
         ToastNameMismatch => ("el nombre no coincide", "the name doesn't match"),
         ConfirmDeleteInstance => (

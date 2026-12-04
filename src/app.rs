@@ -1098,6 +1098,19 @@ impl App {
         self.pool_volumes(pool).into_iter().nth(self.storage_volume_row)
     }
 
+    /// Volumen seleccionado sólo si es `custom`. Los demás (`container`,
+    /// `virtual-machine`, `image`) se referencian como `<tipo>/<nombre>` y no
+    /// tiene sentido borrarlos, adjuntarlos ni renombrarlos a mano: con el
+    /// nombre pelado, el comando apuntaba a un volumen custom homónimo.
+    fn selected_custom_volume(&mut self) -> Option<VolumeEntry> {
+        let vol = self.selected_volume()?.clone();
+        if vol.kind.is_empty() || vol.kind == "custom" {
+            return Some(vol);
+        }
+        self.toast = Some((i18n::t(self.lang, Key::ToastVolumeCustomOnly).to_string(), Status::Warning));
+        None
+    }
+
     fn drill_into_pool(&mut self) {
         let Some(pool) = self.selected_pool() else {
             return;
@@ -1199,7 +1212,7 @@ impl App {
     }
 
     fn confirm_delete_volume(&mut self) {
-        let Some(vol) = self.selected_volume() else {
+        let Some(vol) = self.selected_custom_volume() else {
             return;
         };
         let pool = vol.pool.clone();
@@ -1223,7 +1236,7 @@ impl App {
     /// por ambos, y el form genérico sólo tiene un slot de `target` (igual que
     /// `Clone`/`Snapshot` usan el nombre de instancia).
     fn open_attach_volume_form(&mut self) {
-        let Some(vol) = self.selected_volume() else {
+        let Some(vol) = self.selected_custom_volume() else {
             return;
         };
         let default_path = format!("/mnt/{}", vol.name);
@@ -1244,7 +1257,7 @@ impl App {
     /// existiendo) — es el caso más común: desvincular de la única instancia
     /// que lo tiene adjunto.
     fn open_detach_volume_form(&mut self) {
-        let Some(vol) = self.selected_volume() else {
+        let Some(vol) = self.selected_custom_volume() else {
             return;
         };
         let instances = self.instance_names();
@@ -1266,7 +1279,7 @@ impl App {
     }
 
     fn open_rename_volume_form(&mut self) {
-        let Some(vol) = self.selected_volume() else {
+        let Some(vol) = self.selected_custom_volume() else {
             return;
         };
         self.form = Some(ActionForm::new(
@@ -1281,9 +1294,11 @@ impl App {
         let Some(vol) = self.selected_volume() else {
             return;
         };
+        // `storage volume set` sí aplica a volúmenes de instancia (p. ej.
+        // `size`), pero con la referencia `<tipo>/<nombre>`.
         self.form = Some(ActionForm::new(
             FormKind::VolumeConfigKeys,
-            format!("{}/{}", vol.pool, vol.name),
+            format!("{}/{}", vol.pool, crate::lxc::actions::volume_ref(&vol.kind, &vol.name)),
             vec![i18n::t(self.lang, Key::FormLabelConfigKeys)],
             vec![String::new()],
         ));

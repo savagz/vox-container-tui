@@ -698,4 +698,32 @@ mod tests {
         assert_eq!(app.containers_row, 2);
         assert_eq!(app.selected_instance_name.as_deref(), Some("db-cache"));
     }
+
+    #[test]
+    fn los_volumenes_de_instancia_no_se_tratan_como_custom() {
+        let mut app = loaded_app();
+        app.inventory.volumes.insert(0, crate::lxc::VolumeEntry {
+            pool: "default".into(),
+            name: "shared-data".into(),
+            kind: "container".into(),
+            content_type: "filesystem".into(),
+            used_by: vec![],
+        });
+        app.active_tab = Tab::Storage;
+        press(&mut app, KeyCode::Enter);
+
+        for key in [KeyCode::Delete, KeyCode::Char('b'), KeyCode::Char('u'), KeyCode::Char('m')] {
+            press(&mut app, key);
+            assert!(app.confirm.is_none() && app.form.is_none(), "{key:?} no debe abrir nada");
+            assert!(app.toast.is_some());
+        }
+
+        press(&mut app, KeyCode::Char('o'));
+        type_text(&mut app, "size=20GiB");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(
+            app.take_pending(),
+            Some(PendingAction::SetVolumeConfigKeys { pool, name, .. }) if pool == "default" && name == "container/shared-data"
+        ));
+    }
 }

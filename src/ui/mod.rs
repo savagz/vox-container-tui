@@ -743,21 +743,41 @@ mod tests {
     }
 
     #[test]
-    fn desconectar_red_precarga_las_instancias_que_la_usan() {
+    fn desconectar_red_propone_la_seleccionada_y_pide_confirmacion() {
         let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("db-cache"));
+
         app.active_tab = Tab::Network;
         press(&mut app, KeyCode::Char('u'));
         let form = app.form.as_ref().unwrap();
         assert_eq!(form.kind, FormKind::DetachNetwork);
-        assert_eq!(form.values[0], "voxpbx-01");
+        assert_eq!(form.values[0], "db-cache");
         draw_all_sizes(&app);
-        press(&mut app, KeyCode::Right);
+
+        press(&mut app, KeyCode::Enter);
+        assert!(app.take_pending().is_none());
+        assert!(app.confirm.is_some());
+        draw_all_sizes(&app);
+        type_text(&mut app, "db-cache");
         press(&mut app, KeyCode::Enter);
         assert!(matches!(
             app.take_pending(),
             Some(PendingAction::DetachNetwork { network, instance, device: None })
                 if network == "incusbr0" && instance == "db-cache"
         ));
+    }
+
+    #[test]
+    fn desconectar_red_sin_seleccionada_que_la_use_cae_a_la_primera() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::End);
+        app.active_tab = Tab::Network;
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.form.as_ref().unwrap().values[0], "voxpbx-01");
     }
 
     #[test]

@@ -180,6 +180,9 @@ pub enum ConfirmAction {
     DeleteVolume { pool: String, name: String },
     DeletePool(String),
     DeleteNetwork(String),
+    /// Desconectar deja a la instancia sin esa red: se confirma tipeando el
+    /// nombre de la instancia, no el de la red.
+    DetachNetwork { network: String, instance: String, device: Option<String> },
 }
 
 /// Modal de confirmación destructiva: exige tipear el nombre exacto de la
@@ -1387,7 +1390,10 @@ impl App {
 
     /// Precarga las instancias que hoy usan la red (`used_by` trae URLs
     /// `/1.0/instances/<nombre>[?project=...]`; las de perfiles se ignoran).
-    /// Si ninguna instancia la usa directamente, ofrece todas.
+    /// Si ninguna instancia la usa directamente, ofrece todas. El valor
+    /// inicial es la instancia seleccionada en CONTAINERS si está entre las
+    /// opciones: la primera de `used_by` puede ser cualquier instancia en
+    /// producción, y un Enter apurado la dejaba sin red.
     fn open_detach_network_form(&mut self) {
         let Some(net) = self.selected_network() else {
             return;
@@ -1402,7 +1408,12 @@ impl App {
         if instances.is_empty() {
             instances = self.instance_names();
         }
-        let default_instance = instances.first().cloned().unwrap_or_default();
+        let default_instance = self
+            .selected_instance_name
+            .clone()
+            .filter(|name| instances.contains(name))
+            .or_else(|| instances.first().cloned())
+            .unwrap_or_default();
         self.form = Some(
             ActionForm::new(
                 FormKind::DetachNetwork,
@@ -1738,6 +1749,9 @@ impl App {
                         }
                         ConfirmAction::DeletePool(name) => PendingAction::DeletePool(name),
                         ConfirmAction::DeleteNetwork(name) => PendingAction::DeleteNetwork(name),
+                        ConfirmAction::DetachNetwork { network, instance, device } => {
+                            PendingAction::DetachNetwork { network, instance, device }
+                        }
                     });
                     false
                 } else {
@@ -1943,8 +1957,12 @@ impl App {
                     return;
                 }
                 let device = non_empty(&form.values[1]);
-                self.pending =
-                    Some(PendingAction::DetachNetwork { network: form.target.clone(), instance, device });
+                self.confirm = Some(ConfirmState {
+                    action: ConfirmAction::DetachNetwork { network: form.target.clone(), instance: instance.clone(), device },
+                    expected: instance,
+                    input: String::new(),
+                    message: i18n::t(self.lang, Key::ConfirmDetachNetwork).to_string(),
+                });
             }
             FormKind::Snapshot => {
                 let snap = form.values[0].trim().to_string();

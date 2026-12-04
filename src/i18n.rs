@@ -443,6 +443,7 @@ pub enum Key {
     FormErrDeviceParamsInvalid,
     FormErrDestPoolRequired,
     ConfirmDeleteNetwork,
+    ConfirmDetachNetwork,
     MainActionConfigKeysUnsetTemplate,
     MainActionFilePushedTemplate,
     MainActionFilePulledTemplate,
@@ -1020,6 +1021,10 @@ fn pair(key: Key) -> (&'static str, &'static str) {
         FormErrDeviceNameRequired => ("el nombre del device es obligatorio", "device name is required"),
         FormErrDeviceParamsInvalid => ("parámetros inválidos · proxy: PUERTO:PUERTO o listen=,connect= · disk: source=,path= · override: clave=valor (ej. ipv4.address=10.0.0.10)", "invalid params · proxy: PORT:PORT or listen=,connect= · disk: source=,path= · override: key=value (e.g. ipv4.address=10.0.0.10)"),
         FormErrDestPoolRequired => ("elegí un pool destino distinto del actual", "pick a target pool different from the current one"),
+        ConfirmDetachNetwork => (
+            "La instancia pierde la conexión a esta red. Escribí el nombre de la instancia para confirmar.",
+            "The instance loses its connection to this network. Type the instance name to confirm.",
+        ),
         ConfirmDeleteNetwork => ("Esto borra la red para siempre (falla si hay instancias conectadas). Escribí el nombre de la red para confirmar.", "This permanently deletes the network (fails if instances are connected). Type the network name to confirm."),
         MainActionConfigKeysUnsetTemplate => ("{}: claves quitadas ({})", "{}: keys unset ({})"),
         MainActionFilePushedTemplate => ("{} subido a {}", "{} uploaded to {}"),

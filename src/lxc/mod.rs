@@ -22,6 +22,17 @@ pub const DOWNLOAD_REMOTES: &[&str] = &["images", "ubuntu", "ubuntu-daily"];
 /// y lo configurado, nunca menos.
 pub const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
 
+/// Piso de timeout para acciones que mueven datos en el daemon (launch con
+/// imagen sin cachear, copy, export/import, publish, snapshots con el driver
+/// `dir`, transferencias de archivos, mover volúmenes). Con el timeout corto
+/// del usuario la TUI reportaba un error falso mientras la operación seguía
+/// y terminaba bien en el daemon.
+pub const LONG_OP_TIMEOUT_SECS: u64 = 1800;
+
+/// Piso para arrancar/detener/reiniciar: un `stop` limpio espera a que el
+/// sistema del guest apague (systemd, VMs), lo que suele pasar de 10s.
+pub const SHUTDOWN_TIMEOUT_SECS: u64 = 120;
+
 /// Opciones extra de `lxc launch`/`lxc init` más allá de imagen y nombre: tipo
 /// de instancia, perfiles, config inicial (`limits.*`) y tamaño del disco raíz.
 /// `Default` = contenedor con el perfil `default` y sin overrides, que es el

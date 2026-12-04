@@ -154,11 +154,15 @@ pub fn which(binary: &str) -> bool {
 /// cómo distinguir "permiso denegado" de "daemon caído" en el stderr.
 pub async fn run(cli: Cli, args: &[&str], timeout_secs: u64) -> Result<Vec<u8>, LxcError> {
     let cmd_line = format!("{} {}", cli.binary(), args.join(" "));
+    // `kill_on_drop`: si vence el timeout, el future se descarta y el cliente
+    // `lxc`/`incus` muere con él en vez de quedar huérfano. La operación del
+    // lado del daemon no se cancela por esto (es asíncrona en el servidor).
     let fut = Command::new(cli.binary())
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .output();
 
     let output = match timeout(Duration::from_secs(timeout_secs.max(1)), fut).await {
@@ -212,6 +216,7 @@ pub async fn run_with_stdin(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .spawn()?;
 
         if let Some(mut stdin) = child.stdin.take() {

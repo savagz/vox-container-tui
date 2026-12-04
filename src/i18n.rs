@@ -756,7 +756,10 @@ fn pair(key: Key) -> (&'static str, &'static str) {
         LxcErrPermissionDeniedTemplate => ("permiso denegado sobre el socket: {}", "permission denied on the socket: {}"),
         LxcErrCommandTemplate => ("`{}` falló: {}", "`{}` failed: {}"),
         LxcErrParseTemplate => ("no se pudo interpretar la respuesta de `{}`: {}", "could not parse the response from `{}`: {}"),
-        LxcErrTimeoutTemplate => ("`{}` no respondió a tiempo", "`{}` didn't respond in time"),
+        LxcErrTimeoutTemplate => (
+            "`{}` no respondió a tiempo (la operación puede seguir en el daemon: revisá con ⇧O en LOGS)",
+            "`{}` didn't respond in time (the operation may still be running in the daemon: check ⇧O on LOGS)",
+        ),
 
         OverviewStatusPanel => ("estado general", "overall status"),
         OverviewInventoryPanel => ("inventario del daemon", "daemon inventory"),

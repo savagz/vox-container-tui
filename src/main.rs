@@ -375,6 +375,7 @@ async fn execute_action(
         return Err(lxc::cli::LxcError::NotInstalled.localized(lang));
     };
 
+    let timeout_secs = action_timeout(&action, timeout_secs);
     match action {
         PendingAction::Start(name) => {
             actions::start(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
@@ -516,15 +517,13 @@ async fn execute_action(
             Ok(ActionOutcome::Info { name, info: combine_info_and_config(info, config) })
         }
         PendingAction::FetchRemoteImages => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            let catalog = query::list_remote_catalog(cli, lxc::DOWNLOAD_REMOTES, net_timeout)
+            let catalog = query::list_remote_catalog(cli, lxc::DOWNLOAD_REMOTES, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::RemoteCatalog(catalog))
         }
         PendingAction::DownloadImage { reference, alias } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::download_image(cli, &reference, alias.as_deref(), net_timeout)
+            actions::download_image(cli, &reference, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             let label = alias.unwrap_or(reference);
@@ -590,13 +589,11 @@ async fn execute_action(
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeRenamedTemplate, &old, &new)))
         }
         PendingAction::ExportInstance { name, path } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::export_instance(cli, &name, &path, net_timeout).await.map_err(|e| e.localized(lang))?;
+            actions::export_instance(cli, &name, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionInstanceExportedTemplate, &name, &path)))
         }
         PendingAction::ImportBackup { path } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::import_backup(cli, &path, net_timeout).await.map_err(|e| e.localized(lang))?;
+            actions::import_backup(cli, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionBackupImportedTemplate, &path)))
         }
         PendingAction::CreateNetwork { name, pairs } => {
@@ -614,8 +611,7 @@ async fn execute_action(
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionConfigKeysUnsetTemplate, &name, &keys.join(","))))
         }
         PendingAction::TransferFile { name, push, local, remote, recursive } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::transfer_file(cli, push, &name, &local, &remote, recursive, net_timeout)
+            actions::transfer_file(cli, push, &name, &local, &remote, recursive, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             let key = if push { Key::MainActionFilePushedTemplate } else { Key::MainActionFilePulledTemplate };
@@ -651,8 +647,7 @@ async fn execute_action(
             Ok(ActionOutcome::Info { name, info: combine_network_info(show, leases) })
         }
         PendingAction::PublishInstance { name, alias } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::publish_instance(cli, &name, alias.as_deref(), net_timeout)
+            actions::publish_instance(cli, &name, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionInstancePublishedTemplate, &name)))
@@ -662,13 +657,11 @@ async fn execute_action(
             Ok(ActionOutcome::Info { name, info })
         }
         PendingAction::ExportImage { image, dir } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::export_image(cli, &image, &dir, net_timeout).await.map_err(|e| e.localized(lang))?;
+            actions::export_image(cli, &image, &dir, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionImageExportedTemplate, &image, &dir)))
         }
         PendingAction::ImportImage { path, alias } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::import_image(cli, &path, alias.as_deref(), net_timeout)
+            actions::import_image(cli, &path, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionImageImportedTemplate, &path)))
@@ -686,8 +679,7 @@ async fn execute_action(
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeSnapshotTemplate, &volume, &pool)))
         }
         PendingAction::MoveVolume { pool, volume, dest_pool } => {
-            let net_timeout = timeout_secs.max(lxc::DOWNLOAD_TIMEOUT_SECS);
-            actions::move_volume(cli, &pool, &volume, &dest_pool, net_timeout)
+            actions::move_volume(cli, &pool, &volume, &dest_pool, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeMovedTemplate, &volume, &dest_pool)))
@@ -704,6 +696,34 @@ async fn execute_action(
             Err(i18n::t(lang, Key::MainDescribeAction).to_string())
         }
     }
+}
+
+/// Timeout efectivo de cada acción: el configurado por el usuario
+/// (`command_timeout_secs`, pensado para comandos locales rápidos) nunca baja,
+/// pero las acciones de red, de datos o de apagado lo elevan a su piso.
+fn action_timeout(action: &PendingAction, base: u64) -> u64 {
+    let floor = match action {
+        PendingAction::FetchRemoteImages | PendingAction::DownloadImage { .. } => lxc::DOWNLOAD_TIMEOUT_SECS,
+        PendingAction::Launch { .. }
+        | PendingAction::Copy { .. }
+        | PendingAction::Snapshot { .. }
+        | PendingAction::Restore { .. }
+        | PendingAction::DeleteSnapshot { .. }
+        | PendingAction::DeleteInstance(_)
+        | PendingAction::ExportInstance { .. }
+        | PendingAction::ImportBackup { .. }
+        | PendingAction::PublishInstance { .. }
+        | PendingAction::ExportImage { .. }
+        | PendingAction::ImportImage { .. }
+        | PendingAction::TransferFile { .. }
+        | PendingAction::SnapshotVolume { .. }
+        | PendingAction::MoveVolume { .. } => lxc::LONG_OP_TIMEOUT_SECS,
+        PendingAction::Start(_) | PendingAction::Stop(_) | PendingAction::Restart(_) => {
+            lxc::SHUTDOWN_TIMEOUT_SECS
+        }
+        _ => 0,
+    };
+    base.max(floor)
 }
 
 fn describe(lang: Lang, action: &PendingAction) -> &'static str {
@@ -858,4 +878,24 @@ fn spawn_signal_task(tx: mpsc::Sender<AppEvent>) {
         sigterm.recv().await;
         let _ = tx.send(AppEvent::Shutdown).await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn las_acciones_largas_no_usan_el_timeout_corto() {
+        let launch = PendingAction::Launch {
+            image: "images:debian/13".into(),
+            name: "web01".into(),
+            start: true,
+            opts: lxc::LaunchOptions::default(),
+        };
+        assert_eq!(action_timeout(&launch, 10), lxc::LONG_OP_TIMEOUT_SECS);
+        assert_eq!(action_timeout(&PendingAction::Stop("web01".into()), 10), lxc::SHUTDOWN_TIMEOUT_SECS);
+        assert_eq!(action_timeout(&PendingAction::DeleteProfile("p".into()), 10), 10);
+        // Un timeout configurado mayor que el piso se respeta.
+        assert_eq!(action_timeout(&PendingAction::Stop("web01".into()), 600), 600);
+    }
 }

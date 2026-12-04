@@ -146,13 +146,57 @@ pub async fn download_image(
     }
 }
 
+/// Argumentos para crear un snapshot de instancia. LXD usa `snapshot <inst>
+/// <snap>`; Incus convirtió `snapshot` en un grupo de subcomandos
+/// (`create|delete|list|rename|restore|show`), así que hace falta `create`.
+pub fn snapshot_create_args(cli_bin: Cli, name: &str, snap: &str) -> Vec<String> {
+    let mut args = vec!["snapshot".to_string()];
+    if cli_bin == Cli::Incus {
+        args.push("create".to_string());
+    }
+    args.extend([name.to_string(), snap.to_string()]);
+    args
+}
+
+/// Argumentos para restaurar un snapshot: `lxc restore` no existe en Incus,
+/// donde es `incus snapshot restore`.
+pub fn snapshot_restore_args(cli_bin: Cli, name: &str, snap: &str) -> Vec<String> {
+    match cli_bin {
+        Cli::Incus => vec!["snapshot".into(), "restore".into(), name.into(), snap.into()],
+        Cli::Lxc => vec!["restore".into(), name.into(), snap.into()],
+    }
+}
+
+/// Argumentos para borrar un snapshot: LXD acepta `delete <inst>/<snap>`;
+/// Incus sólo documenta `snapshot delete <inst> <snap>`.
+pub fn snapshot_delete_args(cli_bin: Cli, name: &str, snap: &str) -> Vec<String> {
+    match cli_bin {
+        Cli::Incus => vec!["snapshot".into(), "delete".into(), name.into(), snap.into()],
+        Cli::Lxc => vec!["delete".into(), format!("{name}/{snap}")],
+    }
+}
+
+/// Argumentos para snapshotear un volumen: igual que con las instancias,
+/// Incus requiere el subcomando `create` dentro de `storage volume snapshot`.
+pub fn volume_snapshot_args(cli_bin: Cli, pool: &str, volume: &str, snap: Option<&str>) -> Vec<String> {
+    let mut args = vec!["storage".to_string(), "volume".to_string(), "snapshot".to_string()];
+    if cli_bin == Cli::Incus {
+        args.push("create".to_string());
+    }
+    args.extend([pool.to_string(), volume.to_string()]);
+    if let Some(snap) = snap {
+        args.push(snap.to_string());
+    }
+    args
+}
+
 pub async fn snapshot(
     cli_bin: Cli,
     name: &str,
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["snapshot", name, snap], timeout_secs).await
+    run_owned(cli_bin, &snapshot_create_args(cli_bin, name, snap), timeout_secs).await
 }
 
 pub async fn restore(
@@ -161,7 +205,7 @@ pub async fn restore(
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["restore", name, snap], timeout_secs).await
+    run_owned(cli_bin, &snapshot_restore_args(cli_bin, name, snap), timeout_secs).await
 }
 
 pub async fn delete_snapshot(
@@ -170,8 +214,7 @@ pub async fn delete_snapshot(
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    let target = format!("{name}/{snap}");
-    cli::run_ok(cli_bin, &["delete", &target], timeout_secs).await
+    run_owned(cli_bin, &snapshot_delete_args(cli_bin, name, snap), timeout_secs).await
 }
 
 /// Borrado forzado: si la instancia está corriendo, LXD se niega sin `--force`.
@@ -580,7 +623,8 @@ pub async fn import_image(
     }
 }
 
-/// `lxc storage volume snapshot <pool> <volumen> [<snapshot>]`.
+/// `lxc storage volume snapshot <pool> <volumen> [<snapshot>]` (en Incus,
+/// `storage volume snapshot create ...`).
 pub async fn snapshot_volume(
     cli_bin: Cli,
     pool: &str,
@@ -588,12 +632,7 @@ pub async fn snapshot_volume(
     snap: Option<&str>,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    match snap {
-        Some(snap) => {
-            cli::run_ok(cli_bin, &["storage", "volume", "snapshot", pool, volume, snap], timeout_secs).await
-        }
-        None => cli::run_ok(cli_bin, &["storage", "volume", "snapshot", pool, volume], timeout_secs).await,
-    }
+    run_owned(cli_bin, &volume_snapshot_args(cli_bin, pool, volume, snap), timeout_secs).await
 }
 
 /// `lxc storage volume move <pool>/<volumen> <pool-destino>/<volumen>`.
@@ -677,5 +716,27 @@ mod tests {
         assert_eq!(volume_ref("custom", "datos"), "datos");
         assert_eq!(volume_ref("", "datos"), "datos");
         assert_eq!(volume_ref("container", "web01"), "container/web01");
+    }
+
+    #[test]
+    fn snapshots_usan_la_sintaxis_de_cada_backend() {
+        assert_eq!(snapshot_create_args(Cli::Lxc, "web01", "s1"), v(&["snapshot", "web01", "s1"]));
+        assert_eq!(snapshot_create_args(Cli::Incus, "web01", "s1"), v(&["snapshot", "create", "web01", "s1"]));
+        assert_eq!(snapshot_restore_args(Cli::Lxc, "web01", "s1"), v(&["restore", "web01", "s1"]));
+        assert_eq!(snapshot_restore_args(Cli::Incus, "web01", "s1"), v(&["snapshot", "restore", "web01", "s1"]));
+        assert_eq!(snapshot_delete_args(Cli::Lxc, "web01", "s1"), v(&["delete", "web01/s1"]));
+        assert_eq!(snapshot_delete_args(Cli::Incus, "web01", "s1"), v(&["snapshot", "delete", "web01", "s1"]));
+    }
+
+    #[test]
+    fn snapshot_de_volumen_usa_la_sintaxis_de_cada_backend() {
+        assert_eq!(
+            volume_snapshot_args(Cli::Lxc, "default", "datos", Some("s1")),
+            v(&["storage", "volume", "snapshot", "default", "datos", "s1"])
+        );
+        assert_eq!(
+            volume_snapshot_args(Cli::Incus, "default", "datos", None),
+            v(&["storage", "volume", "snapshot", "create", "default", "datos"])
+        );
     }
 }

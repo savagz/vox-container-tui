@@ -16,6 +16,8 @@ pub enum AppAction {
     /// Fuerza un refresco inmediato, sin esperar al intervalo de polling.
     Refresh,
     Help,
+    /// Referencia de comandos de LXD/Incus (modal de sólo lectura).
+    Docs,
     /// Filtro por nombre/estado en la tabla de `CONTAINERS`.
     Filter,
     // Acciones de ciclo de vida sobre la instancia seleccionada (pestaña CONTAINERS):
@@ -117,6 +119,7 @@ pub fn action_for(key: KeyEvent) -> Option<AppAction> {
         KeyCode::End | KeyCode::Char('G') => Some(AppAction::Bottom),
         KeyCode::Char('r') => Some(AppAction::Refresh),
         KeyCode::Char('h') | KeyCode::Char('H') => Some(AppAction::Help),
+        KeyCode::Char('?') => Some(AppAction::Docs),
         KeyCode::Char('/') => Some(AppAction::Filter),
         KeyCode::Char('s') => Some(AppAction::Start),
         KeyCode::Char('x') => Some(AppAction::Stop),

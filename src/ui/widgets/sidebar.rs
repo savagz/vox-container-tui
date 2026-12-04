@@ -125,6 +125,10 @@ fn render_legend(frame: &mut Frame, area: Rect, app: &App) {
             Span::styled(" [H] ", theme.plate_style(theme.accent_secondary)),
             Span::styled(format!(" {}", i18n::t(app.lang, Key::SidebarHelp)), theme.label_style()),
         ]),
+        Line::from(vec![
+            Span::styled(" [?] ", theme.plate_style(theme.accent_secondary)),
+            Span::styled(format!(" {}", i18n::t(app.lang, Key::SidebarDocs)), theme.label_style()),
+        ]),
         Line::from(Span::styled(format!("     {backend_label}"), theme.label_style())),
     ];
 

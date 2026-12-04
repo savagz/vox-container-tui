@@ -132,13 +132,15 @@ Press `h` at any time for the in-app help. The most common keys:
 | `/`                     | Filter by name or state                     |
 | `c`, `F1`               | Open the configuration overlay              |
 | `h`                     | Help                                        |
+| `?`                     | LXD/Incus command reference (`←`/`→` switches backend) |
 | `i`                     | Show detailed info for the selected item    |
 | `s` / `x` / `R` / `p`   | Start / stop / restart / pause or resume    |
+| `X`                     | Force stop (asks to confirm)                |
 | `n` / `d`               | New instance / clone                        |
 | `S`                     | Snapshot                                    |
 | `e`                     | Open a console in the instance              |
 | `l` / `o` / `U`         | Limits / set config keys / unset config keys |
-| `t` / `f`               | Devices / file transfer                     |
+| `t` / `f`               | Devices (add, override, remove) / file transfer |
 | `P`                     | Assign profiles                             |
 | `m`                     | Rename or move                              |
 | `E` / `I` / `B`         | Export / import / publish as image          |
@@ -146,6 +148,7 @@ Press `h` at any time for the in-app help. The most common keys:
 | `w` / `a`               | Download image / edit alias (Images tab)    |
 | `D`                     | Edit profile description (Profiles tab)     |
 | `b` / `u` / `M`         | Attach / detach / move volume (Storage tab) |
+| `b` / `u`               | Attach / detach network (Network tab)       |
 | `O` / `W`               | Operation list / warning list (Logs tab)    |
 | `Enter` / `Esc`         | Enter a storage pool / go back              |
 | `Delete`, `Backspace`   | Delete the selected item (asks to confirm)  |

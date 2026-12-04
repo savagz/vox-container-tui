@@ -1,4 +1,5 @@
 pub mod confirm;
+pub mod docs;
 pub mod form;
 pub mod gauge;
 pub mod header;

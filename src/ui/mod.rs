@@ -65,6 +65,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.help_open {
         widgets::help::render(frame, frame.area(), app);
     }
+    if app.docs_open {
+        widgets::docs::render(frame, frame.area(), app);
+    }
     if app.info_open {
         widgets::info::render(frame, frame.area(), app);
     }
@@ -778,5 +781,25 @@ mod tests {
             Some(PendingAction::OverrideDevice { name, device, pairs })
                 if name == "voxpbx-01" && device == "eth0" && pairs[0].1 == "10.10.10.50"
         ));
+    }
+
+    #[test]
+    fn docs_se_abre_con_signo_de_pregunta_y_alterna_backend() {
+        use crate::lxc::cli::Cli;
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::Char('?'));
+        assert!(app.docs_open);
+        let start = app.docs_backend;
+        draw_all_sizes(&app);
+        press(&mut app, KeyCode::Right);
+        assert_ne!(app.docs_backend, start);
+        draw_all_sizes(&app);
+        press(&mut app, KeyCode::End);
+        assert!(app.docs_scroll > 0);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.docs_backend, start);
+        assert!(matches!(app.docs_backend, Cli::Lxc | Cli::Incus));
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.docs_open);
     }
 }

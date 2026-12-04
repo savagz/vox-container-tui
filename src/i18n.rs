@@ -47,6 +47,14 @@ pub enum Key {
     // -- sidebar --
     SidebarConfig,
     SidebarHelp,
+    SidebarDocs,
+    HbDocs,
+    DocsTitle,
+    DocsHint,
+    DocsSectionConfig,
+    DocsSectionServer,
+    DocsSectionRemote,
+    DocsNotAvailableTemplate,
     SidebarNoBackend,
 
     // -- help bar --
@@ -539,6 +547,17 @@ fn pair(key: Key) -> (&'static str, &'static str) {
 
         SidebarConfig => ("CONFIGURAR", "SETTINGS"),
         SidebarHelp => ("AYUDA", "HELP"),
+        SidebarDocs => ("DOCS", "DOCS"),
+        HbDocs => ("comandos lxc/incus", "lxc/incus commands"),
+        DocsTitle => ("referencia de comandos", "command reference"),
+        DocsHint => (
+            "←→ alterna LXD/Incus · ↑↓ PgUp/PgDn desplazan · [tecla] = atajo de la TUI · cualquier otra tecla cierra",
+            "←→ toggles LXD/Incus · ↑↓ PgUp/PgDn scroll · [key] = TUI shortcut · any other key closes",
+        ),
+        DocsSectionConfig => ("CONFIG Y DEVICES", "CONFIG AND DEVICES"),
+        DocsSectionServer => ("SERVIDOR", "SERVER"),
+        DocsSectionRemote => ("PROYECTOS, REMOTES Y CLUSTER (sin atajo en la TUI)", "PROJECTS, REMOTES AND CLUSTER (no TUI shortcut)"),
+        DocsNotAvailableTemplate => ("(no disponible en {})", "(not available on {})"),
         SidebarNoBackend => ("SIN BACKEND", "NO BACKEND"),
 
         HbNotice => (" AVISO ", " NOTICE "),

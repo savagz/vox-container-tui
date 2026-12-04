@@ -214,6 +214,8 @@ fn build_spans(app: &App) -> Vec<Span<'static>> {
     spans.push(label(theme, i18n::t(lang, Key::HbConfig)));
     spans.push(key(theme, "H", theme.accent_secondary));
     spans.push(label(theme, i18n::t(lang, Key::SidebarHelp)));
+    spans.push(key(theme, "?", theme.accent_secondary));
+    spans.push(label(theme, i18n::t(lang, Key::SidebarDocs)));
     spans.push(key(theme, "Q", theme.error));
     spans.push(label(theme, i18n::t(lang, Key::HbQuit)));
 

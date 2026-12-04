@@ -326,6 +326,11 @@ pub struct App {
     /// Línea desde la que se dibuja el modal de ayuda — igual que
     /// `info_scroll`, se resetea cada vez que se abre.
     pub help_scroll: u16,
+    /// Modal de referencia de comandos (`?`): abierto, scroll y backend cuya
+    /// sintaxis se muestra (arranca en el detectado, ←→ alterna).
+    pub docs_open: bool,
+    pub docs_scroll: u16,
+    pub docs_backend: crate::lxc::cli::Cli,
 
     pub instances: Vec<Instance>,
     prev_cpu: HashMap<String, (u64, Instant)>,
@@ -389,6 +394,9 @@ impl App {
             toast: None,
             help_open: false,
             help_scroll: 0,
+            docs_open: false,
+            docs_scroll: 0,
+            docs_backend: backend.cli.unwrap_or(crate::lxc::cli::Cli::Lxc),
             instances: Vec::new(),
             prev_cpu: HashMap::new(),
             inventory: Inventory::default(),
@@ -558,6 +566,11 @@ impl App {
             return;
         }
 
+        if self.docs_open {
+            self.on_docs_key(key);
+            return;
+        }
+
         if self.info_open {
             self.on_info_key(key);
             return;
@@ -592,6 +605,11 @@ impl App {
             Some(AppAction::Help) => {
                 self.help_open = true;
                 self.help_scroll = 0;
+            }
+            Some(AppAction::Docs) => {
+                self.docs_open = true;
+                self.docs_scroll = 0;
+                self.docs_backend = self.backend.cli.unwrap_or(crate::lxc::cli::Cli::Lxc);
             }
             Some(AppAction::Refresh) => match self.active_tab {
                 Tab::SystemCheck => {
@@ -1589,6 +1607,36 @@ impl App {
             _ => {
                 self.help_open = false;
                 self.help_scroll = 0;
+            }
+        }
+    }
+
+    /// Igual que `on_help_key`, más ←→ para alternar la sintaxis mostrada
+    /// entre LXD e Incus.
+    fn on_docs_key(&mut self, key: KeyEvent) {
+        use crate::lxc::cli::Cli;
+        use crossterm::event::KeyCode;
+        let max_scroll = crate::ui::widgets::docs::line_count().saturating_sub(1);
+        match key.code {
+            KeyCode::Left | KeyCode::Right => {
+                self.docs_backend = match self.docs_backend {
+                    Cli::Incus => Cli::Lxc,
+                    Cli::Lxc => Cli::Incus,
+                };
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.docs_scroll = self.docs_scroll.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.docs_scroll = (self.docs_scroll + 1).min(max_scroll);
+            }
+            KeyCode::PageUp => self.docs_scroll = self.docs_scroll.saturating_sub(10),
+            KeyCode::PageDown => {
+                self.docs_scroll = self.docs_scroll.saturating_add(10).min(max_scroll);
+            }
+            KeyCode::Home | KeyCode::Char('g') => self.docs_scroll = 0,
+            KeyCode::End | KeyCode::Char('G') => self.docs_scroll = max_scroll,
+            _ => {
+                self.docs_open = false;
+                self.docs_scroll = 0;
             }
         }
     }

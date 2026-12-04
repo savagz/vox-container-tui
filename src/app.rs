@@ -971,7 +971,14 @@ impl App {
                 vec![
                     default_image,
                     String::new(),
-                    "s".to_string(),
+                    // Igual que la etiqueta (`s/n` o `y/n`): en inglés un
+                    // `s` precargado se veía como un valor inválido. El
+                    // parseo sólo mira si es `n`, así que ambos arrancan.
+                    match self.lang {
+                        Lang::Es => "s",
+                        Lang::En => "y",
+                    }
+                    .to_string(),
                     "container".to_string(),
                     String::new(),
                     String::new(),

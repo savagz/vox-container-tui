@@ -822,4 +822,16 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert!(!app.docs_open);
     }
+
+    #[test]
+    fn iniciar_ahora_se_precarga_en_el_idioma_activo() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.form.as_ref().unwrap().values[2], "s");
+        press(&mut app, KeyCode::Esc);
+        app.lang = crate::i18n::Lang::En;
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.form.as_ref().unwrap().values[2], "y");
+    }
 }

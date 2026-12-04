@@ -840,4 +840,13 @@ mod tests {
         press(&mut app, KeyCode::Char('n'));
         assert_eq!(app.form.as_ref().unwrap().values[2], "y");
     }
+
+    #[test]
+    fn nueva_instancia_funciona_sin_instancias() {
+        let mut app = app();
+        app.active_tab = Tab::Containers;
+        assert!(app.instances.is_empty());
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.form.as_ref().map(|f| f.kind), Some(FormKind::NewInstance));
+    }
 }

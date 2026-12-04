@@ -721,11 +721,20 @@ impl App {
     }
 
     fn on_containers_action(&mut self, action: AppAction) {
-        // `Import` crea una instancia nueva desde un backup: no necesita
-        // ninguna seleccionada, a diferencia de todo lo demás en esta tabla.
-        if action == AppAction::Import {
-            self.open_import_backup_form();
-            return;
+        // `New` e `Import` crean una instancia nueva: no necesitan ninguna
+        // seleccionada, a diferencia de todo lo demás en esta tabla. Sin este
+        // atajo, en un daemon recién instalado (cero instancias) `n` no hacía
+        // nada y lo que se tipeaba después caía en el resto de los atajos.
+        match action {
+            AppAction::New => {
+                self.open_new_form();
+                return;
+            }
+            AppAction::Import => {
+                self.open_import_backup_form();
+                return;
+            }
+            _ => {}
         }
 
         let Some(instance) = self.selected_instance().cloned() else {
@@ -755,7 +764,6 @@ impl App {
                     }
                 });
             }
-            AppAction::New => self.open_new_form(),
             AppAction::Clone => {
                 self.form = Some(ActionForm::new(
                     FormKind::Clone,

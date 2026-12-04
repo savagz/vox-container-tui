@@ -476,12 +476,28 @@ impl App {
             self.prev_cpu.insert(inst.name.clone(), (inst.cpu_ns, now));
         }
 
-        if self.selected_instance_name.is_none() {
-            self.selected_instance_name = instances.first().map(|i| i.name.clone());
-        }
-
         self.instances = instances;
+        self.resync_selection();
         self.lxc_error = None;
+    }
+
+    /// Mantiene alineados `containers_row` (la fila que resalta la tabla) y
+    /// `selected_instance_name` (sobre la que actúan las teclas). Si la
+    /// instancia seleccionada sigue visible, la fila se reubica por nombre
+    /// (la lista pudo crecer o reordenarse); si desapareció (borrada, renombrada
+    /// o tapada por el filtro), se acota la fila y se adopta la instancia que
+    /// quedó resaltada. Sin esto, `x`/`R`/`p` podían actuar sobre una
+    /// instancia distinta de la que se ve marcada.
+    fn resync_selection(&mut self) {
+        let visible: Vec<String> = self.filtered_instances().iter().map(|i| i.name.clone()).collect();
+        if let Some(pos) =
+            self.selected_instance_name.as_ref().and_then(|name| visible.iter().position(|v| v == name))
+        {
+            self.containers_row = pos;
+            return;
+        }
+        self.containers_row = self.containers_row.min(visible.len().saturating_sub(1));
+        self.selected_instance_name = visible.get(self.containers_row).cloned();
     }
 
     pub fn filtered_instances(&self) -> Vec<&Instance> {
@@ -1488,11 +1504,7 @@ impl App {
             KeyCode::Char(c) => self.filter_input.push(c),
             _ => {}
         }
-        self.containers_row = self.containers_row.min(
-            self.filtered_instances()
-                .len()
-                .saturating_sub(1),
-        );
+        self.resync_selection();
     }
 
     /// ↑↓ (y Pg Up/Dn, Home/End) desplazan el modal de ayuda; cualquier otra

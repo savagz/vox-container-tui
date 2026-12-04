@@ -647,4 +647,55 @@ mod tests {
         app.help_open = true;
         draw_all_sizes(&app);
     }
+
+    fn instance_named(name: &str) -> crate::lxc::Instance {
+        let mut inst = fixtures::instances().remove(0);
+        inst.name = name.to_string();
+        inst
+    }
+
+    #[test]
+    fn el_filtro_mueve_la_seleccion_a_la_fila_resaltada() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("db-cache"));
+
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "web");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.containers_row, 0);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("web-edge"));
+
+        press(&mut app, KeyCode::Char('x'));
+        assert!(matches!(app.take_pending(), Some(PendingAction::Stop(name)) if name == "web-edge"));
+    }
+
+    #[test]
+    fn una_instancia_nueva_no_corre_la_seleccion() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("build-runner"));
+
+        let mut instances = fixtures::instances();
+        instances.insert(0, instance_named("aaa-nueva"));
+        app.on_event(AppEvent::InstancesUpdated(instances));
+        assert_eq!(app.containers_row, 2);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("build-runner"));
+    }
+
+    #[test]
+    fn borrar_la_seleccionada_adopta_la_fila_que_queda_resaltada() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::End);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("web-edge"));
+
+        let instances: Vec<_> = fixtures::instances().into_iter().filter(|i| i.name != "web-edge").collect();
+        app.on_event(AppEvent::InstancesUpdated(instances));
+        assert_eq!(app.containers_row, 2);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("db-cache"));
+    }
 }

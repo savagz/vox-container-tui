@@ -62,6 +62,16 @@ pub fn device_add_args(name: &str, device: &str, kind: &str, pairs: &[(String, S
     args
 }
 
+/// Argumentos de `lxc config device override <inst> <dev> clave=valor...`:
+/// copia a la instancia un device heredado de un perfil (típicamente `eth0`
+/// del perfil `default`) con las claves cambiadas, p. ej. una IP fija.
+pub fn device_override_args(name: &str, device: &str, pairs: &[(String, String)]) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["config", "device", "override", name, device].iter().map(|s| s.to_string()).collect();
+    args.extend(pairs.iter().map(|(k, v)| format!("{k}={v}")));
+    args
+}
+
 /// Referencia de un volumen de storage: los `custom` van sin prefijo (el tipo
 /// por defecto), el resto como `<tipo>/<nombre>`.
 pub fn volume_ref(kind: &str, name: &str) -> String {
@@ -523,6 +533,34 @@ pub async fn attach_network(
     }
 }
 
+/// `lxc network detach <network> <instance> [<device>]` — inverso de
+/// `attach_network`.
+pub async fn detach_network(
+    cli_bin: Cli,
+    network: &str,
+    instance: &str,
+    device: Option<&str>,
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    match device {
+        Some(device) => {
+            cli::run_ok(cli_bin, &["network", "detach", network, instance, device], timeout_secs).await
+        }
+        None => cli::run_ok(cli_bin, &["network", "detach", network, instance], timeout_secs).await,
+    }
+}
+
+/// `lxc config device override <inst> <dev> clave=valor...`.
+pub async fn override_device(
+    cli_bin: Cli,
+    name: &str,
+    device: &str,
+    pairs: &[(String, String)],
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    run_owned(cli_bin, &device_override_args(name, device, pairs), timeout_secs).await
+}
+
 /// `lxc config unset <name> <clave>` por cada clave — quita el valor
 /// explícito de la instancia y vuelve a regir el del perfil (o el default).
 pub async fn unset_config_keys(
@@ -737,6 +775,15 @@ mod tests {
         assert_eq!(
             volume_snapshot_args(Cli::Incus, "default", "datos", None),
             v(&["storage", "volume", "snapshot", "create", "default", "datos"])
+        );
+    }
+
+    #[test]
+    fn device_override_arma_clave_valor() {
+        let pairs = vec![("ipv4.address".to_string(), "10.0.0.10".to_string())];
+        assert_eq!(
+            device_override_args("voxpbx-01", "eth0", &pairs),
+            v(&["config", "device", "override", "voxpbx-01", "eth0", "ipv4.address=10.0.0.10"])
         );
     }
 }

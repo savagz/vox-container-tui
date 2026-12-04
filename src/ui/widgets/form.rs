@@ -34,6 +34,7 @@ fn title_for(kind: FormKind, lang: Lang) -> &'static str {
         FormKind::ImportBackup => i18n::t(lang, Key::FormTitleImportBackup),
         FormKind::NewNetwork => i18n::t(lang, Key::FormTitleNewNetwork),
         FormKind::AttachNetwork => i18n::t(lang, Key::FormTitleAttachNetwork),
+        FormKind::DetachNetwork => i18n::t(lang, Key::FormTitleDetachNetwork),
         FormKind::UnsetConfigKeys => i18n::t(lang, Key::FormTitleUnsetConfigKeys),
         FormKind::TransferFile => i18n::t(lang, Key::FormTitleTransferFile),
         FormKind::Device => i18n::t(lang, Key::FormTitleDevice),

@@ -726,4 +726,57 @@ mod tests {
             Some(PendingAction::SetVolumeConfigKeys { pool, name, .. }) if pool == "default" && name == "container/shared-data"
         ));
     }
+
+    #[test]
+    fn forzar_detencion_exige_el_nombre() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Char('X'));
+        assert!(app.confirm.is_some());
+        draw_all_sizes(&app);
+        type_text(&mut app, "voxpbx-01");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.take_pending(), Some(PendingAction::ForceStop(name)) if name == "voxpbx-01"));
+    }
+
+    #[test]
+    fn desconectar_red_precarga_las_instancias_que_la_usan() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Network;
+        press(&mut app, KeyCode::Char('u'));
+        let form = app.form.as_ref().unwrap();
+        assert_eq!(form.kind, FormKind::DetachNetwork);
+        assert_eq!(form.values[0], "voxpbx-01");
+        draw_all_sizes(&app);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(
+            app.take_pending(),
+            Some(PendingAction::DetachNetwork { network, instance, device: None })
+                if network == "incusbr0" && instance == "db-cache"
+        ));
+    }
+
+    #[test]
+    fn override_de_device_pide_nombre_y_claves() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Char('t'));
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.form.as_ref().unwrap().values[0], "override");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.form.as_ref().unwrap().error.is_some());
+
+        press(&mut app, KeyCode::Down);
+        type_text(&mut app, "eth0");
+        press(&mut app, KeyCode::Down);
+        type_text(&mut app, "ipv4.address=10.10.10.50");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(
+            app.take_pending(),
+            Some(PendingAction::OverrideDevice { name, device, pairs })
+                if name == "voxpbx-01" && device == "eth0" && pairs[0].1 == "10.10.10.50"
+        ));
+    }
 }

@@ -21,6 +21,8 @@ pub enum AppAction {
     // Acciones de ciclo de vida sobre la instancia seleccionada (pestaña CONTAINERS):
     Start,
     Stop,
+    /// `stop --force`: corta la instancia sin apagado limpio (pide confirmación).
+    ForceStop,
     Restart,
     PauseToggle,
     New,
@@ -54,7 +56,8 @@ pub enum AppAction {
     /// attach`) (pestaña STORAGE).
     Attach,
     /// Desvincula el volumen seleccionado de una instancia (`lxc storage
-    /// volume detach`) (pestaña STORAGE).
+    /// volume detach`) (pestaña STORAGE), o la red seleccionada de una
+    /// instancia (`lxc network detach`) (pestaña NETWORK).
     Detach,
     /// Entra a los volúmenes del pool seleccionado (pestaña STORAGE). Sin uso
     /// fuera de ahí: todo modal que ya usa Enter (formularios, confirmaciones,
@@ -117,6 +120,7 @@ pub fn action_for(key: KeyEvent) -> Option<AppAction> {
         KeyCode::Char('/') => Some(AppAction::Filter),
         KeyCode::Char('s') => Some(AppAction::Start),
         KeyCode::Char('x') => Some(AppAction::Stop),
+        KeyCode::Char('X') => Some(AppAction::ForceStop),
         KeyCode::Char('R') => Some(AppAction::Restart),
         KeyCode::Char('p') => Some(AppAction::PauseToggle),
         KeyCode::Char('n') => Some(AppAction::New),

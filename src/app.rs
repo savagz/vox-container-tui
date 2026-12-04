@@ -32,6 +32,8 @@ pub enum PendingAction {
     Start(String),
     /// `lxc stop <name>` sin `--force`: la instancia debe estar corriendo.
     Stop(String),
+    /// `lxc stop <name> --force`: sin apagado limpio.
+    ForceStop(String),
     Restart(String),
     Pause(String),
     /// `start: false` crea la instancia detenida (`lxc init`) — para setear
@@ -125,6 +127,8 @@ pub enum PendingAction {
     /// `lxc network attach <network> <instance> [<device>]` — sin nombre de
     /// device explícito, LXD/Incus usan el nombre de la red.
     AttachNetwork { network: String, instance: String, device: Option<String> },
+    /// `lxc network detach <network> <instance> [<device>]`.
+    DetachNetwork { network: String, instance: String, device: Option<String> },
     /// `lxc config unset <name> <clave>` por cada clave.
     UnsetConfigKeys { name: String, keys: Vec<String> },
     /// `lxc file push|pull` entre el host y la instancia.
@@ -133,6 +137,8 @@ pub enum PendingAction {
     AddDevice { name: String, device: String, kind: String, pairs: Vec<(String, String)> },
     /// `lxc config device remove <name> <device>`.
     RemoveDevice { name: String, device: String },
+    /// `lxc config device override <name> <device> [clave=valor...]`.
+    OverrideDevice { name: String, device: String, pairs: Vec<(String, String)> },
     /// `lxc network delete <name>`.
     DeleteNetwork(String),
     /// `lxc network set <name> <clave>=<valor>...`.
@@ -162,6 +168,7 @@ pub enum PendingAction {
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
     DeleteInstance(String),
+    ForceStop(String),
     RestoreSnapshot { name: String, snap: String },
     DeleteSnapshot { name: String, snap: String },
     DeleteProfile(String),
@@ -207,6 +214,7 @@ pub enum FormKind {
     ImportBackup,
     NewNetwork,
     AttachNetwork,
+    DetachNetwork,
     UnsetConfigKeys,
     TransferFile,
     Device,
@@ -630,6 +638,7 @@ impl App {
             Some(action) if self.active_tab == Tab::Storage => self.on_storage_action(action),
             Some(AppAction::New) if self.active_tab == Tab::Network => self.open_new_network_form(),
             Some(AppAction::Attach) if self.active_tab == Tab::Network => self.open_attach_network_form(),
+            Some(AppAction::Detach) if self.active_tab == Tab::Network => self.open_detach_network_form(),
             Some(AppAction::Delete) if self.active_tab == Tab::Network => self.confirm_delete_network(),
             Some(AppAction::ConfigKeys) if self.active_tab == Tab::Network => self.open_network_config_keys_form(),
             Some(AppAction::Info) if self.active_tab == Tab::Network => self.open_network_info(),
@@ -704,6 +713,14 @@ impl App {
         match action {
             AppAction::Start => self.pending = Some(PendingAction::Start(name)),
             AppAction::Stop => self.pending = Some(PendingAction::Stop(name)),
+            AppAction::ForceStop => {
+                self.confirm = Some(ConfirmState {
+                    action: ConfirmAction::ForceStop(name.clone()),
+                    expected: name,
+                    input: String::new(),
+                    message: i18n::t(self.lang, Key::ConfirmForceStop).to_string(),
+                });
+            }
             AppAction::Restart => self.pending = Some(PendingAction::Restart(name)),
             AppAction::PauseToggle => {
                 self.pending = Some(match instance.status {
@@ -1348,6 +1365,35 @@ impl App {
         );
     }
 
+    /// Precarga las instancias que hoy usan la red (`used_by` trae URLs
+    /// `/1.0/instances/<nombre>[?project=...]`; las de perfiles se ignoran).
+    /// Si ninguna instancia la usa directamente, ofrece todas.
+    fn open_detach_network_form(&mut self) {
+        let Some(net) = self.selected_network() else {
+            return;
+        };
+        let network = net.name.clone();
+        let mut instances: Vec<String> = net
+            .used_by
+            .iter()
+            .filter_map(|url| url.strip_prefix("/1.0/instances/"))
+            .map(|rest| rest.split('?').next().unwrap_or(rest).to_string())
+            .collect();
+        if instances.is_empty() {
+            instances = self.instance_names();
+        }
+        let default_instance = instances.first().cloned().unwrap_or_default();
+        self.form = Some(
+            ActionForm::new(
+                FormKind::DetachNetwork,
+                network,
+                vec![i18n::t(self.lang, Key::FormLabelInstanceName), i18n::t(self.lang, Key::FormLabelDeviceName)],
+                vec![default_instance, String::new()],
+            )
+            .with_select(0, instances),
+        );
+    }
+
     fn open_volume_info(&mut self) {
         let Some(vol) = self.selected_volume() else {
             return;
@@ -1628,6 +1674,7 @@ impl App {
                 if confirm.input == confirm.expected {
                     self.pending = Some(match confirm.action.clone() {
                         ConfirmAction::DeleteInstance(name) => PendingAction::DeleteInstance(name),
+                        ConfirmAction::ForceStop(name) => PendingAction::ForceStop(name),
                         ConfirmAction::RestoreSnapshot { name, snap } => {
                             PendingAction::Restore { name, snap }
                         }
@@ -1839,6 +1886,16 @@ impl App {
                 self.pending =
                     Some(PendingAction::AttachNetwork { network: form.target.clone(), instance, device });
             }
+            FormKind::DetachNetwork => {
+                let instance = form.values[0].trim().to_string();
+                if instance.is_empty() {
+                    self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrInstanceNameRequired)));
+                    return;
+                }
+                let device = non_empty(&form.values[1]);
+                self.pending =
+                    Some(PendingAction::DetachNetwork { network: form.target.clone(), instance, device });
+            }
             FormKind::Snapshot => {
                 let snap = form.values[0].trim().to_string();
                 if snap.is_empty() {
@@ -1999,6 +2056,18 @@ impl App {
                     self.pending = Some(PendingAction::RemoveDevice { name: form.target.clone(), device });
                     return;
                 }
+                if action == "override" {
+                    if device.is_empty() {
+                        self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrDeviceNameRequired)));
+                        return;
+                    }
+                    let Some(pairs) = parse_pairs(&params).filter(|p| !p.is_empty()) else {
+                        self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrDeviceParamsInvalid)));
+                        return;
+                    };
+                    self.pending = Some(PendingAction::OverrideDevice { name: form.target.clone(), device, pairs });
+                    return;
+                }
                 let pairs = if action == "proxy" { proxy_pairs(&params) } else { parse_pairs(&params) };
                 let required: [&str; 2] = if action == "proxy" { ["listen", "connect"] } else { ["source", "path"] };
                 let valid = pairs
@@ -2125,8 +2194,10 @@ fn parse_pairs(raw: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// Acciones del formulario de devices (`FormKind::Device`): `proxy` publica un
-/// puerto, `disk` monta una carpeta del host, `remove` quita un device.
-const DEVICE_ACTIONS: [&str; 3] = ["proxy", "disk", "remove"];
+/// puerto, `disk` monta una carpeta del host, `override` sobrescribe claves de
+/// un device heredado de un perfil (p. ej. IP fija en `eth0`), `remove` quita
+/// un device.
+const DEVICE_ACTIONS: [&str; 4] = ["proxy", "disk", "override", "remove"];
 
 /// Parte una lista `a,b,c` en items sin espacios ni vacíos.
 fn split_list(raw: &str) -> Vec<String> {

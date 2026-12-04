@@ -385,6 +385,10 @@ async fn execute_action(
             actions::stop(cli, &name, false, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionStoppedTemplate, &name)))
         }
+        PendingAction::ForceStop(name) => {
+            actions::stop(cli, &name, true, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionForceStoppedTemplate, &name)))
+        }
         PendingAction::Restart(name) => {
             actions::restart(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionRestartedTemplate, &name)))
@@ -606,6 +610,18 @@ async fn execute_action(
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionNetworkAttachedTemplate, &network, &instance)))
         }
+        PendingAction::DetachNetwork { network, instance, device } => {
+            actions::detach_network(cli, &network, &instance, device.as_deref(), timeout_secs)
+                .await
+                .map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionNetworkDetachedTemplate, &network, &instance)))
+        }
+        PendingAction::OverrideDevice { name, device, pairs } => {
+            actions::override_device(cli, &name, &device, &pairs, timeout_secs)
+                .await
+                .map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionDeviceOverriddenTemplate, &device, &name)))
+        }
         PendingAction::UnsetConfigKeys { name, keys } => {
             actions::unset_config_keys(cli, &name, &keys, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionConfigKeysUnsetTemplate, &name, &keys.join(","))))
@@ -718,7 +734,10 @@ fn action_timeout(action: &PendingAction, base: u64) -> u64 {
         | PendingAction::TransferFile { .. }
         | PendingAction::SnapshotVolume { .. }
         | PendingAction::MoveVolume { .. } => lxc::LONG_OP_TIMEOUT_SECS,
-        PendingAction::Start(_) | PendingAction::Stop(_) | PendingAction::Restart(_) => {
+        PendingAction::Start(_)
+        | PendingAction::Stop(_)
+        | PendingAction::ForceStop(_)
+        | PendingAction::Restart(_) => {
             lxc::SHUTDOWN_TIMEOUT_SECS
         }
         _ => 0,
@@ -730,6 +749,9 @@ fn describe(lang: Lang, action: &PendingAction) -> &'static str {
     match action {
         PendingAction::Start(_) => i18n::t(lang, Key::MainDescribeStart),
         PendingAction::Stop(_) => i18n::t(lang, Key::MainDescribeStop),
+        PendingAction::ForceStop(_) => i18n::t(lang, Key::MainDescribeForceStop),
+        PendingAction::DetachNetwork { .. } => i18n::t(lang, Key::MainDescribeDetachNetwork),
+        PendingAction::OverrideDevice { .. } => i18n::t(lang, Key::MainDescribeOverrideDevice),
         PendingAction::Restart(_) => i18n::t(lang, Key::MainDescribeRestart),
         PendingAction::Pause(_) => i18n::t(lang, Key::MainDescribePause),
         PendingAction::Launch { .. } => i18n::t(lang, Key::MainDescribeLaunch),

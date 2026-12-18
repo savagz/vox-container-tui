@@ -55,15 +55,21 @@ impl Default for UiConfig {
 /// la lista de instancias congelada durante horas.
 pub const MAX_SECS: u64 = 3600;
 
+/// Mínimo de `tick_rate_ms`: `tokio::time::interval` hace panic con período 0 y
+/// un valor muy bajo redibuja sin parar.
+const MIN_TICK_MS: u64 = 50;
+
 impl Config {
-    /// Acota a `1..=MAX_SECS` los valores que vienen de un archivo escrito a
-    /// mano o por una versión anterior que no validaba el rango.
+    /// Acota los valores que vienen de un archivo escrito a mano o por una
+    /// versión anterior que no validaba el rango: los segundos a
+    /// `1..=MAX_SECS` y `tick_rate_ms` a un mínimo de `MIN_TICK_MS`.
     fn sanitized(mut self) -> Self {
         let clamp = |v: u64| v.clamp(1, MAX_SECS);
         self.poll.instances_secs = clamp(self.poll.instances_secs);
         self.poll.resources_secs = clamp(self.poll.resources_secs);
         self.poll.inventory_secs = clamp(self.poll.inventory_secs);
         self.ui.command_timeout_secs = clamp(self.ui.command_timeout_secs);
+        self.ui.tick_rate_ms = self.ui.tick_rate_ms.max(MIN_TICK_MS);
         self
     }
 
@@ -354,11 +360,12 @@ mod tests {
 
     #[test]
     fn acota_valores_absurdos_al_cargar() {
-        let raw = "[poll]\ninstances_secs = 21111\nresources_secs = 21111\ninventory_secs = 30\n\n[ui]\ntick_rate_ms = 250\ncommand_timeout_secs = 0\n";
+        let raw = "[poll]\ninstances_secs = 21111\nresources_secs = 21111\ninventory_secs = 30\n\n[ui]\ntick_rate_ms = 0\ncommand_timeout_secs = 0\n";
         let config: Config = toml::from_str(raw).unwrap();
         let config = config.sanitized();
         assert_eq!(config.poll.instances_secs, MAX_SECS);
         assert_eq!(config.poll.inventory_secs, 30);
         assert_eq!(config.ui.command_timeout_secs, 1);
+        assert_eq!(config.ui.tick_rate_ms, MIN_TICK_MS);
     }
 }

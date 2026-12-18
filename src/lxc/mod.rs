@@ -166,6 +166,7 @@ pub struct NetworkAddress {
     #[serde(default)]
     pub address: String,
     #[serde(default)]
+    #[allow(dead_code)]
     pub netmask: String,
     #[serde(default)]
     pub scope: String,
@@ -188,8 +189,10 @@ pub struct NetworkInterfaceState {
     #[serde(default)]
     pub counters: NetworkCounters,
     #[serde(default)]
+    #[allow(dead_code)]
     pub hwaddr: String,
     #[serde(default)]
+    #[allow(dead_code)]
     pub state: String,
 }
 
@@ -207,6 +210,7 @@ pub struct MemoryState {
     #[serde(default)]
     pub usage: u64,
     #[serde(default)]
+    #[allow(dead_code)]
     pub usage_peak: u64,
 }
 

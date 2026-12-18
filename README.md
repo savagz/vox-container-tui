@@ -19,7 +19,7 @@ VOXContainerTUI wraps the `incus` or `lxc` command line client and gives you a l
 
 ## Requirements
 
-- A Rust toolchain with support for the 2024 edition.
+- Rust 1.95 or newer, only to build from source.
 - `incus` or `lxc` in your `PATH` (Incus is preferred when both are present).
 - A running daemon and permission to access its socket. The built-in system check helps you diagnose this on startup.
 
@@ -62,6 +62,12 @@ Download `voxcontainer-tui-<tag>-x86_64-linux.tar.gz` and its `.sha256` file fro
 sha256sum -c voxcontainer-tui-<tag>-x86_64-linux.tar.gz.sha256
 tar -xzf voxcontainer-tui-<tag>-x86_64-linux.tar.gz
 sudo install -m 0755 voxcontainer-tui-<tag>-x86_64-linux/voxcontainer-tui /usr/local/bin/
+```
+
+Releases published after v1.2.0 carry a signed build provenance, which can be checked with:
+
+```sh
+gh attestation verify voxcontainer-tui-<tag>-x86_64-linux.tar.gz --repo savagz/vox-container-tui
 ```
 
 ### Publishing a release
@@ -173,14 +179,14 @@ resources_secs = 2      # reserved: currently shares the interval of instances_s
 inventory_secs = 30     # refresh interval of networks, images and storage pools
 
 [ui]
-tick_rate_ms = 250
+tick_rate_ms = 250          # redraw interval, minimum 50
 command_timeout_secs = 10   # how long to wait for an lxc/incus command before giving up
 language = "es"             # "es" or "en"
 ```
 
 ## Logs
 
-Application logs are written to a daily rotating file named `voxcontainer-tui.log` in the per-user data directory, never to the terminal, so they do not interfere with the UI. The default level is `info`; set `RUST_LOG` to change it:
+Application logs are written to a daily rotating file named `voxcontainer-tui.log` in the per-user data directory, never to the terminal, so they do not interfere with the UI. The last 7 daily files are kept and the data directory is only accessible to its owner (mode 0700). The default level is `info`; set `RUST_LOG` to change it:
 
 ```sh
 RUST_LOG=debug cargo run
@@ -189,9 +195,11 @@ RUST_LOG=debug cargo run
 ## Development
 
 ```sh
-cargo test
-cargo clippy
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
 ```
+
+The `ci` GitHub Actions workflow runs both on every push to `main` and on pull requests, checks the build with the minimum supported Rust version (1.95) and audits the dependencies with `cargo audit`.
 
 ## Project layout
 

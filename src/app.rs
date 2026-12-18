@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
+use jiff::Timestamp;
 use tokio::sync::watch;
 
+use crate::clock;
 use crate::config::{Config, ConfigForm, ConfigOutcome};
 use crate::event::AppEvent;
 use crate::i18n::{self, Key, Lang};
@@ -785,7 +787,7 @@ impl App {
                     FormKind::Snapshot,
                     name.clone(),
                     vec![i18n::t(self.lang, Key::FormLabelSnapName)],
-                    vec![chrono::Local::now().format("snap-%Y%m%d-%H%M%S").to_string()],
+                    vec![clock::local(Timestamp::now(), "snap-%Y%m%d-%H%M%S")],
                 ));
             }
             AppAction::Limits => {
@@ -811,7 +813,7 @@ impl App {
                 ));
             }
             AppAction::Export => {
-                let filename = format!("{name}-{}.tar.gz", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+                let filename = format!("{name}-{}.tar.gz", clock::local(Timestamp::now(), "%Y%m%d-%H%M%S"));
                 // Sugiere guardarlo en `backups_dir()` — es lo que
                 // `list_backup_files` (selector de `Import`) va a mirar; si
                 // el usuario cambia la ruta a mano, esa carpeta simplemente
@@ -911,7 +913,7 @@ impl App {
                     FormKind::Snapshot,
                     instance.name.clone(),
                     vec![i18n::t(self.lang, Key::FormLabelSnapName)],
-                    vec![chrono::Local::now().format("snap-%Y%m%d-%H%M%S").to_string()],
+                    vec![clock::local(Timestamp::now(), "snap-%Y%m%d-%H%M%S")],
                 ));
             }
             return;
@@ -924,7 +926,7 @@ impl App {
                     FormKind::Snapshot,
                     instance.name.clone(),
                     vec![i18n::t(self.lang, Key::FormLabelSnapName)],
-                    vec![chrono::Local::now().format("snap-%Y%m%d-%H%M%S").to_string()],
+                    vec![clock::local(Timestamp::now(), "snap-%Y%m%d-%H%M%S")],
                 ));
             }
             AppAction::Restart => {
@@ -1461,7 +1463,7 @@ impl App {
             FormKind::SnapshotVolume,
             target,
             vec![i18n::t(self.lang, Key::FormLabelSnapNameOptional)],
-            vec![chrono::Local::now().format("snap-%Y%m%d-%H%M%S").to_string()],
+            vec![clock::local(Timestamp::now(), "snap-%Y%m%d-%H%M%S")],
         ));
     }
 

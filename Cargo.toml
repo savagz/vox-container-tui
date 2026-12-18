@@ -2,6 +2,8 @@
 name = "voxcontainer-tui"
 version = "1.2.0"
 edition = "2024"
+# La pide sysinfo 0.39.
+rust-version = "1.95"
 description = "TUI para administrar instancias LXD/Incus"
 repository = "https://github.com/savagz/vox-container-tui"
 
@@ -18,8 +20,8 @@ tracing-appender = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-directories = "5"
-chrono = "0.4"
+directories = "6"
+jiff = "1.1"
 sysinfo = "0.39"
 libc = "0.2"
 

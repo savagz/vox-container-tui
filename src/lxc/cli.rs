@@ -58,6 +58,34 @@ impl Cli {
     }
 }
 
+/// A quién va cada comando: el binario detectado y el proyecto elegido en la
+/// TUI. `project: None` = no se eligió ninguno y manda el proyecto actual del
+/// cliente. Nunca se usa `project switch`: cambiaría el proyecto del usuario
+/// también fuera de la TUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub cli: Cli,
+    pub project: Option<String>,
+}
+
+impl Target {
+    /// Argumentos finales del comando, con el proyecto aplicado. Dos familias
+    /// no aceptan el `--project` global como las demás:
+    /// - `query` lo rechaza en ambos clientes, y `project` no depende de él
+    ///   (además `project list` marcaría como actual al que se le pase).
+    /// - `image copy` lo aplica sólo al origen; el destino va aparte.
+    pub fn args<'a>(&'a self, args: &[&'a str]) -> Vec<&'a str> {
+        let Some(project) = self.project.as_deref() else {
+            return args.to_vec();
+        };
+        match args {
+            ["query" | "project", ..] => args.to_vec(),
+            ["image", "copy", ..] => [args, &["--target-project", project]].concat(),
+            _ => [&["--project", project], args].concat(),
+        }
+    }
+}
+
 #[derive(Debug, Error, Clone)]
 pub enum LxcError {
     #[error("ni `incus` ni `lxc` están instalados")]
@@ -152,13 +180,14 @@ pub fn which(binary: &str) -> bool {
 /// Corre `<cli> <args>` con timeout y devuelve stdout crudo. Toda lectura/escritura
 /// de la capa LXC pasa por acá: es el único punto que sabe de procesos, timeouts y
 /// cómo distinguir "permiso denegado" de "daemon caído" en el stderr.
-pub async fn run(cli: Cli, args: &[&str], timeout_secs: u64) -> Result<Vec<u8>, LxcError> {
-    let cmd_line = format!("{} {}", cli.binary(), args.join(" "));
+pub async fn run(target: &Target, args: &[&str], timeout_secs: u64) -> Result<Vec<u8>, LxcError> {
+    let args = target.args(args);
+    let cmd_line = format!("{} {}", target.cli.binary(), args.join(" "));
     // `kill_on_drop`: si vence el timeout, el future se descarta y el cliente
     // `lxc`/`incus` muere con él en vez de quedar huérfano. La operación del
     // lado del daemon no se cancela por esto (es asíncrona en el servidor).
-    let fut = Command::new(cli.binary())
-        .args(args)
+    let fut = Command::new(target.cli.binary())
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -202,17 +231,18 @@ pub async fn run(cli: Cli, args: &[&str], timeout_secs: u64) -> Result<Vec<u8>, 
 /// salida — lo único que necesita hoy es `profile edit`, que sin tty lee el
 /// YAML nuevo de ahí en vez de abrir un editor.
 pub async fn run_with_stdin(
-    cli: Cli,
+    target: &Target,
     args: &[&str],
     stdin_data: &[u8],
     timeout_secs: u64,
 ) -> Result<Vec<u8>, LxcError> {
-    let cmd_line = format!("{} {}", cli.binary(), args.join(" "));
+    let args = target.args(args);
+    let cmd_line = format!("{} {}", target.cli.binary(), args.join(" "));
     let stdin_data = stdin_data.to_vec();
 
     let fut = async {
-        let mut child = Command::new(cli.binary())
-            .args(args)
+        let mut child = Command::new(target.cli.binary())
+            .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -247,12 +277,12 @@ pub async fn run_with_stdin(
 
 /// Corre un comando y parsea su stdout como JSON.
 pub async fn run_json<T: serde::de::DeserializeOwned>(
-    cli: Cli,
+    target: &Target,
     args: &[&str],
     timeout_secs: u64,
 ) -> Result<T, LxcError> {
-    let cmd_line = format!("{} {}", cli.binary(), args.join(" "));
-    let raw = run(cli, args, timeout_secs).await?;
+    let cmd_line = format!("{} {}", target.cli.binary(), target.args(args).join(" "));
+    let raw = run(target, args, timeout_secs).await?;
     serde_json::from_slice(&raw).map_err(|e| LxcError::Parse {
         cmd: cmd_line,
         detail: e.to_string(),
@@ -260,8 +290,8 @@ pub async fn run_json<T: serde::de::DeserializeOwned>(
 }
 
 /// Corre un comando cuyo único resultado relevante es el éxito/fracaso.
-pub async fn run_ok(cli: Cli, args: &[&str], timeout_secs: u64) -> Result<(), LxcError> {
-    run(cli, args, timeout_secs).await?;
+pub async fn run_ok(target: &Target, args: &[&str], timeout_secs: u64) -> Result<(), LxcError> {
+    run(target, args, timeout_secs).await?;
     Ok(())
 }
 
@@ -274,6 +304,34 @@ mod tests {
     fn init_usa_el_binario_del_daemon_segun_el_backend() {
         assert_eq!(Cli::Incus.init_args(), ["incus", "admin", "init", "--auto"]);
         assert_eq!(Cli::Lxc.init_args(), ["lxd", "init", "--auto"]);
+    }
+
+    #[test]
+    fn el_proyecto_se_agrega_a_cada_comando() {
+        for cli in [Cli::Incus, Cli::Lxc] {
+            let target = Target { cli, project: Some("lab".into()) };
+            assert_eq!(target.args(&["stop", "web01"]), ["--project", "lab", "stop", "web01"]);
+            // Antes del `--`: después sería un argumento del comando remoto.
+            assert_eq!(target.args(&["exec", "web01", "--", "sh"]), ["--project", "lab", "exec", "web01", "--", "sh"]);
+        }
+    }
+
+    #[test]
+    fn query_project_e_image_copy_son_la_excepcion() {
+        let target = Target { cli: Cli::Lxc, project: Some("lab".into()) };
+        assert_eq!(target.args(&["query", "/1.0"]), ["query", "/1.0"]);
+        assert_eq!(target.args(&["project", "list"]), ["project", "list"]);
+        assert_eq!(
+            target.args(&["image", "copy", "images:debian/13", "local:"]),
+            ["image", "copy", "images:debian/13", "local:", "--target-project", "lab"]
+        );
+    }
+
+    #[test]
+    fn sin_proyecto_elegido_el_comando_no_cambia() {
+        let target = Target { cli: Cli::Incus, project: None };
+        assert_eq!(target.args(&["list"]), ["list"]);
+        assert_eq!(target.args(&["image", "copy", "a", "local:"]), ["image", "copy", "a", "local:"]);
     }
 
     #[test]

@@ -52,19 +52,33 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-/// Cuántas filas necesita la barra para no cortar atajos: mismo criterio que el
-/// banner del daemon (`ui::banner_lines`) — contar caracteres y dividir por el
-/// ancho disponible, sin medir con precisión Unicode porque todo el texto acá
-/// es ASCII salvo un puñado de flechas de una sola columna.
+/// Cuántas filas necesita la barra para no cortar atajos. Cada atajo son dos
+/// spans (capuchón + acción) que el wrap no separa, así que se acomodan de a
+/// uno: dividir el total de caracteres por el ancho ignoraba el hueco que deja
+/// cada salto y, por una línea de menos, se perdía `Q`.
 pub fn height_for(app: &App, width: u16) -> u16 {
     if app.toast.is_some() {
         return 1 + FRAME_ROWS;
     }
     let spans = build_spans(app);
-    let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let usable = width.saturating_sub(FRAME_COLS).max(1) as usize;
-    let lines = total.saturating_add(usable - 1) / usable;
-    (lines.max(1) as u16).min(3) + FRAME_ROWS
+    let mut lines: u16 = 1;
+    let mut used = 0;
+    for shortcut in spans.chunks(2) {
+        let text: String = shortcut.iter().map(|s| s.content.as_ref()).collect();
+        // El espacio inicial se recorta al empezar la línea; los finales pueden
+        // quedar afuera del ancho.
+        let needed = text.trim_end_matches(' ').chars().count();
+        if used > 0 && used + needed > usable {
+            lines += 1;
+            used = 0;
+        }
+        used += text.chars().count() - usize::from(used == 0);
+    }
+    // `F2` sólo aparece con proyectos: su línea extra evita que, en la pestaña
+    // con más atajos, empuje a `Q` fuera de la barra.
+    let max_lines = if app.project_label().is_some() { 4 } else { 3 };
+    lines.min(max_lines) + FRAME_ROWS
 }
 
 fn build_spans(app: &App) -> Vec<Span<'static>> {
@@ -79,6 +93,10 @@ fn build_spans(app: &App) -> Vec<Span<'static>> {
         key(theme, "↑↓", theme.accent_secondary),
         label(theme, i18n::t(lang, Key::HbNavigate)),
     ];
+    if app.project_label().is_some() {
+        spans.push(key(theme, "F2", theme.accent_primary));
+        spans.push(label(theme, i18n::t(lang, Key::HbProject)));
+    }
 
     spans.extend(match app.active_tab {
         Tab::Containers => vec![

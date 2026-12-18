@@ -13,7 +13,7 @@ use super::panel;
 
 /// Modal de confirmación destructiva: franja de peligro + campo de texto que
 /// exige tipear el nombre exacto de la instancia antes de habilitar `Enter`.
-pub fn render(frame: &mut Frame, area: Rect, confirm: &ConfirmState, theme: &Theme, lang: Lang) {
+pub fn render(frame: &mut Frame, area: Rect, confirm: &ConfirmState, project: Option<&str>, theme: &Theme, lang: Lang) {
     let modal = panel::centered(area, 64, 40);
     frame.render_widget(Clear, modal);
 
@@ -49,11 +49,17 @@ pub fn render(frame: &mut Frame, area: Rect, confirm: &ConfirmState, theme: &The
         rows[1],
     );
 
-    let expect_line = Line::from(vec![
+    let mut expect = vec![Line::from(vec![
         Span::styled(i18n::t(lang, Key::ConfirmExpectedName), theme.label_style()),
         Span::styled(confirm.expected.clone(), theme.readout_style()),
-    ]);
-    frame.render_widget(Paragraph::new(expect_line), rows[2]);
+    ])];
+    if let Some(project) = project {
+        expect.push(Line::from(vec![
+            Span::styled(i18n::t(lang, Key::ConfirmProject), theme.label_style()),
+            Span::styled(project.to_string(), theme.readout_style()),
+        ]));
+    }
+    frame.render_widget(Paragraph::new(expect), rows[2]);
 
     let matches = confirm.input == confirm.expected;
     let input_style = if matches {

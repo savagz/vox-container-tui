@@ -32,6 +32,7 @@ fn entries(lang: Lang) -> Vec<Entry> {
         Row("Home/End / g G", i18n::t(lang, Key::HelpTopBottom)),
         Row("R", i18n::t(lang, Key::HbRefresh)),
         Row("C", i18n::t(lang, Key::HbConfig)),
+        Row("F2", i18n::t(lang, Key::HbProject)),
         Row("H", i18n::t(lang, Key::SidebarHelp)),
         Row("?", i18n::t(lang, Key::HbDocs)),
         Row("Q", i18n::t(lang, Key::HbQuit)),

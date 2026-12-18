@@ -209,7 +209,9 @@ fn entries() -> Vec<Entry> {
         both("monitor [--pretty]", "", "stream de eventos en vivo", "live event stream"),
         split(None, Some("top"), "", "uso de recursos por instancia en vivo", "live per-instance resource usage"),
         Section(Key::DocsSectionRemote),
-        both("project list / project switch <p>", "", "proyectos (aislamiento multi-tenant)", "projects (multi-tenant isolation)"),
+        both("--project <p> <comando>", "F2", "corre el comando en ese proyecto", "runs the command in that project"),
+        both("project list", "F2", "proyectos (aislamiento multi-tenant)", "projects (multi-tenant isolation)"),
+        both("project switch <p>", "", "cambia el proyecto del cliente, también fuera de la TUI", "switches the client's project, outside the TUI too"),
         both("remote list / remote add <nombre> <url|token>", "", "otros servidores y catálogos", "other servers and catalogs"),
         both("cluster list", "", "miembros del cluster", "cluster members"),
     ]

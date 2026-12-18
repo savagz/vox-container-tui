@@ -12,6 +12,7 @@ VOXContainerTUI wraps the `incus` or `lxc` command line client and gives you a l
 - Snapshots, export/import of backups, publish an instance as a local image.
 - Image management, including download from the remote `images:` catalog.
 - Profiles, networks and storage pools/volumes (attach, detach, move).
+- Projects: pick the project the whole dashboard works on, without touching the current project of your `lxc`/`incus` client.
 - Operation and warning lists, plus per-instance logs.
 - System check wizard that detects a missing binary, a stopped daemon or a socket permission problem, and can offer to install Incus with your package manager (apt, dnf, yum, pacman, apk, zypper, snap, brew).
 - Spanish and English interface, switchable at runtime.
@@ -137,6 +138,7 @@ Press `h` at any time for the in-app help. The most common keys:
 | `r`                     | Refresh now                                 |
 | `/`                     | Filter by name or state                     |
 | `c`, `F1`               | Open the configuration overlay              |
+| `F2`                    | Choose the project                          |
 | `h`                     | Help                                        |
 | `?`                     | LXD/Incus command reference (`←`/`→` switches backend) |
 | `i`                     | Show detailed info for the selected item    |
@@ -160,6 +162,12 @@ Press `h` at any time for the in-app help. The most common keys:
 | `Delete`, `Backspace`   | Delete the selected item (asks to confirm)  |
 
 Some keys only apply to a specific tab. The in-app help shows what is available in the current context.
+
+## Projects
+
+Press `F2` to choose the LXD/Incus project to work on. From then on every command carries `--project <name>`, so the current project of your command line client does not change. Until you choose one, the TUI uses the client's current project. The choice is not remembered after quitting.
+
+When there is more than one project, the header and the confirmation dialogs show the active one. Networks, images and profiles that a project inherits from `default` are marked as such: changing or deleting them affects `default`.
 
 ## Configuration
 

@@ -1,10 +1,10 @@
 use super::LaunchOptions;
-use super::cli::{self, Cli, LxcError};
+use super::cli::{self, Cli, LxcError, Target};
 
 /// Corre `<cli> <args>` con argumentos armados dinámicamente (`Vec<String>`).
-async fn run_owned(cli_bin: Cli, args: &[String], timeout_secs: u64) -> Result<(), LxcError> {
+async fn run_owned(target: &Target, args: &[String], timeout_secs: u64) -> Result<(), LxcError> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    cli::run_ok(cli_bin, &refs, timeout_secs).await
+    cli::run_ok(target, &refs, timeout_secs).await
 }
 
 /// Argumentos de `lxc launch|init <imagen> <nombre> [opciones]`.
@@ -78,20 +78,20 @@ pub fn volume_ref(kind: &str, name: &str) -> String {
     if kind.is_empty() || kind == "custom" { name.to_string() } else { format!("{kind}/{name}") }
 }
 
-pub async fn start(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["start", name], timeout_secs).await
+pub async fn start(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["start", name], timeout_secs).await
 }
 
-pub async fn stop(cli_bin: Cli, name: &str, force: bool, timeout_secs: u64) -> Result<(), LxcError> {
+pub async fn stop(target: &Target, name: &str, force: bool, timeout_secs: u64) -> Result<(), LxcError> {
     if force {
-        cli::run_ok(cli_bin, &["stop", name, "--force"], timeout_secs).await
+        cli::run_ok(target, &["stop", name, "--force"], timeout_secs).await
     } else {
-        cli::run_ok(cli_bin, &["stop", name], timeout_secs).await
+        cli::run_ok(target, &["stop", name], timeout_secs).await
     }
 }
 
-pub async fn restart(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["restart", name], timeout_secs).await
+pub async fn restart(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["restart", name], timeout_secs).await
 }
 
 /// Argumentos para reanudar una instancia `FROZEN`: LXD no tiene verbo
@@ -104,8 +104,8 @@ pub fn resume_args(cli_bin: Cli, name: &str) -> Vec<String> {
     vec![verb.to_string(), name.to_string()]
 }
 
-pub async fn resume(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    run_owned(cli_bin, &resume_args(cli_bin, name), timeout_secs).await
+pub async fn resume(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    run_owned(target, &resume_args(target.cli, name), timeout_secs).await
 }
 
 /// Verbo para crear una instancia sin arrancarla: `lxc init` en LXD;
@@ -118,41 +118,41 @@ pub fn create_stopped_verb(cli_bin: Cli) -> &'static str {
 }
 
 /// `lxc pause` congela; para reanudar ver `resume`.
-pub async fn pause(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["pause", name], timeout_secs).await
+pub async fn pause(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["pause", name], timeout_secs).await
 }
 
 pub async fn launch(
-    cli_bin: Cli,
+    target: &Target,
     image: &str,
     name: &str,
     opts: &LaunchOptions,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &launch_args("launch", image, name, opts), timeout_secs).await
+    run_owned(target, &launch_args("launch", image, name, opts), timeout_secs).await
 }
 
 /// Crea sin arrancar (`lxc init` / `incus create`) — útil cuando el usuario quiere setear límites
 /// antes del primer boot.
 pub async fn init_stopped(
-    cli_bin: Cli,
+    target: &Target,
     image: &str,
     name: &str,
     opts: &LaunchOptions,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &launch_args(create_stopped_verb(cli_bin), image, name, opts), timeout_secs).await
+    run_owned(target, &launch_args(create_stopped_verb(target.cli), image, name, opts), timeout_secs).await
 }
 
-pub async fn copy(cli_bin: Cli, src: &str, dst: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["copy", src, dst], timeout_secs).await
+pub async fn copy(target: &Target, src: &str, dst: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["copy", src, dst], timeout_secs).await
 }
 
 /// `lxc move <old> <new>` — renombra la instancia (o la mueve de storage pool
 /// si `new` trae `pool:nombre`, no usado hoy). Distinto de `copy`: no deja una
 /// segunda instancia, la original deja de existir con ese nombre.
-pub async fn rename(cli_bin: Cli, old: &str, new: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["move", old, new], timeout_secs).await
+pub async fn rename(target: &Target, old: &str, new: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["move", old, new], timeout_secs).await
 }
 
 /// Trae una imagen del catálogo remoto (`lxc image copy <remote>:<ref> local:`)
@@ -160,7 +160,7 @@ pub async fn rename(cli_bin: Cli, old: &str, new: &str, timeout_secs: u64) -> Re
 /// se re-asigna igual en local para que quede utilizable por nombre, no sólo
 /// por fingerprint.
 pub async fn download_image(
-    cli_bin: Cli,
+    target: &Target,
     reference: &str,
     alias: Option<&str>,
     timeout_secs: u64,
@@ -168,13 +168,13 @@ pub async fn download_image(
     match alias {
         Some(alias) => {
             cli::run_ok(
-                cli_bin,
+                target,
                 &["image", "copy", reference, "local:", "--alias", alias],
                 timeout_secs,
             )
             .await
         }
-        None => cli::run_ok(cli_bin, &["image", "copy", reference, "local:"], timeout_secs).await,
+        None => cli::run_ok(target, &["image", "copy", reference, "local:"], timeout_secs).await,
     }
 }
 
@@ -223,43 +223,43 @@ pub fn volume_snapshot_args(cli_bin: Cli, pool: &str, volume: &str, snap: Option
 }
 
 pub async fn snapshot(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &snapshot_create_args(cli_bin, name, snap), timeout_secs).await
+    run_owned(target, &snapshot_create_args(target.cli, name, snap), timeout_secs).await
 }
 
 pub async fn restore(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &snapshot_restore_args(cli_bin, name, snap), timeout_secs).await
+    run_owned(target, &snapshot_restore_args(target.cli, name, snap), timeout_secs).await
 }
 
 pub async fn delete_snapshot(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     snap: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &snapshot_delete_args(cli_bin, name, snap), timeout_secs).await
+    run_owned(target, &snapshot_delete_args(target.cli, name, snap), timeout_secs).await
 }
 
 /// Borrado forzado: si la instancia está corriendo, LXD se niega sin `--force`.
 /// El caller (`app.rs`) exige que el usuario tipee el nombre antes de llegar acá.
-pub async fn delete_instance(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["delete", name, "--force"], timeout_secs).await
+pub async fn delete_instance(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["delete", name, "--force"], timeout_secs).await
 }
 
 /// Redefine el alias de una imagen: si ya tenía un alias distinto lo borra
 /// primero (LXD no permite dos alias iguales, ni "mover" uno con un comando
 /// directo) y crea el nuevo apuntando al mismo fingerprint.
 pub async fn set_image_alias(
-    cli_bin: Cli,
+    target: &Target,
     fingerprint: &str,
     old_alias: Option<&str>,
     new_alias: &str,
@@ -268,10 +268,10 @@ pub async fn set_image_alias(
     if let Some(old) = old_alias
         && old != new_alias
     {
-        cli::run_ok(cli_bin, &["image", "alias", "delete", old], timeout_secs).await?;
+        cli::run_ok(target, &["image", "alias", "delete", old], timeout_secs).await?;
     }
     cli::run_ok(
-        cli_bin,
+        target,
         &["image", "alias", "create", new_alias, fingerprint],
         timeout_secs,
     )
@@ -281,29 +281,29 @@ pub async fn set_image_alias(
 /// Borra una imagen local por fingerprint — no por alias, que puede quedar
 /// ambiguo o duplicado; el caller (`app.rs`) resuelve el fingerprint antes de
 /// llegar acá y exige que el usuario tipee el nombre para confirmar.
-pub async fn delete_image(cli_bin: Cli, fingerprint: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["image", "delete", fingerprint], timeout_secs).await
+pub async fn delete_image(target: &Target, fingerprint: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["image", "delete", fingerprint], timeout_secs).await
 }
 
-pub async fn create_profile(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["profile", "create", name], timeout_secs).await
+pub async fn create_profile(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["profile", "create", name], timeout_secs).await
 }
 
-pub async fn delete_profile(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["profile", "delete", name], timeout_secs).await
+pub async fn delete_profile(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["profile", "delete", name], timeout_secs).await
 }
 
 /// `lxc profile assign <instance> <p1>,<p2>,...` reemplaza la lista completa de
 /// perfiles de la instancia en un solo llamado — a diferencia de `add`/`remove`,
 /// no hace falta diffear contra la lista actual.
 pub async fn assign_profiles(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     profiles: &[String],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     let joined = profiles.join(",");
-    cli::run_ok(cli_bin, &["profile", "assign", name, &joined], timeout_secs).await
+    cli::run_ok(target, &["profile", "assign", name, &joined], timeout_secs).await
 }
 
 /// La `description` de un perfil es un campo de metadata, no una config key: no
@@ -312,12 +312,12 @@ pub async fn assign_profiles(
 /// YAML actual (`profile show`), parchear sólo la línea `description:` a mano
 /// (evita sumar una dependencia de YAML sólo para esto) y devolverlo.
 pub async fn set_profile_description(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     description: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    let raw = cli::run(cli_bin, &["profile", "show", name], timeout_secs).await?;
+    let raw = cli::run(target, &["profile", "show", name], timeout_secs).await?;
     let yaml = String::from_utf8_lossy(&raw).into_owned();
 
     let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
@@ -334,12 +334,12 @@ pub async fn set_profile_description(
     };
     patched.push('\n');
 
-    cli::run_with_stdin(cli_bin, &["profile", "edit", name], patched.as_bytes(), timeout_secs).await?;
+    cli::run_with_stdin(target, &["profile", "edit", name], patched.as_bytes(), timeout_secs).await?;
     Ok(())
 }
 
 pub async fn set_limits(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     cpu: Option<&str>,
     memory: Option<&str>,
@@ -347,11 +347,11 @@ pub async fn set_limits(
 ) -> Result<(), LxcError> {
     if let Some(cpu) = cpu {
         let arg = format!("limits.cpu={cpu}");
-        cli::run_ok(cli_bin, &["config", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["config", "set", name, &arg], timeout_secs).await?;
     }
     if let Some(memory) = memory {
         let arg = format!("limits.memory={memory}");
-        cli::run_ok(cli_bin, &["config", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["config", "set", name, &arg], timeout_secs).await?;
     }
     Ok(())
 }
@@ -362,21 +362,21 @@ pub async fn set_limits(
 /// Cada par se manda en un llamado separado: si uno falla a mitad de camino,
 /// el error indica cuál, en vez de perderse en un solo comando con N flags.
 pub async fn set_config_keys(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     pairs: &[(String, String)],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     for (key, value) in pairs {
         let arg = format!("{key}={value}");
-        cli::run_ok(cli_bin, &["config", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["config", "set", name, &arg], timeout_secs).await?;
     }
     Ok(())
 }
 
 /// `lxc storage create <name> <driver> [source=<ruta>]`.
 pub async fn create_pool(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     driver: &str,
     source: Option<&str>,
@@ -385,20 +385,20 @@ pub async fn create_pool(
     match source {
         Some(source) => {
             let arg = format!("source={source}");
-            cli::run_ok(cli_bin, &["storage", "create", name, driver, &arg], timeout_secs).await
+            cli::run_ok(target, &["storage", "create", name, driver, &arg], timeout_secs).await
         }
-        None => cli::run_ok(cli_bin, &["storage", "create", name, driver], timeout_secs).await,
+        None => cli::run_ok(target, &["storage", "create", name, driver], timeout_secs).await,
     }
 }
 
-pub async fn delete_pool(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["storage", "delete", name], timeout_secs).await
+pub async fn delete_pool(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["storage", "delete", name], timeout_secs).await
 }
 
 /// `lxc storage volume create <pool> <name> [size=<size>]` — el tamaño es
 /// opcional, si no se manda el pool usa su default.
 pub async fn create_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     name: &str,
     size: Option<&str>,
@@ -407,14 +407,14 @@ pub async fn create_volume(
     match size {
         Some(size) => {
             let arg = format!("size={size}");
-            cli::run_ok(cli_bin, &["storage", "volume", "create", pool, name, &arg], timeout_secs).await
+            cli::run_ok(target, &["storage", "volume", "create", pool, name, &arg], timeout_secs).await
         }
-        None => cli::run_ok(cli_bin, &["storage", "volume", "create", pool, name], timeout_secs).await,
+        None => cli::run_ok(target, &["storage", "volume", "create", pool, name], timeout_secs).await,
     }
 }
 
-pub async fn delete_volume(cli_bin: Cli, pool: &str, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["storage", "volume", "delete", pool, name], timeout_secs).await
+pub async fn delete_volume(target: &Target, pool: &str, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["storage", "volume", "delete", pool, name], timeout_secs).await
 }
 
 /// `lxc storage volume attach <pool> <name> <instance> <name> <path>` — LXD
@@ -425,31 +425,31 @@ pub async fn delete_volume(cli_bin: Cli, pool: &str, name: &str, timeout_secs: u
 /// la ruta, LXD ya no lo infiere solo — `detach_volume` se apoya en ese mismo
 /// nombre por default.
 pub async fn attach_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     name: &str,
     instance: &str,
     path: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["storage", "volume", "attach", pool, name, instance, name, path], timeout_secs).await
+    cli::run_ok(target, &["storage", "volume", "attach", pool, name, instance, name, path], timeout_secs).await
 }
 
 pub async fn detach_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     name: &str,
     instance: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["storage", "volume", "detach", pool, name, instance], timeout_secs).await
+    cli::run_ok(target, &["storage", "volume", "detach", pool, name, instance], timeout_secs).await
 }
 
 /// Igual que `set_limits` pero sobre un perfil (`lxc profile set` en vez de
 /// `lxc config set`) — todas las instancias que usan el perfil heredan el
 /// límite, a diferencia de `set_limits` que sólo toca una instancia puntual.
 pub async fn set_profile_limits(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     cpu: Option<&str>,
     memory: Option<&str>,
@@ -457,11 +457,11 @@ pub async fn set_profile_limits(
 ) -> Result<(), LxcError> {
     if let Some(cpu) = cpu {
         let arg = format!("limits.cpu={cpu}");
-        cli::run_ok(cli_bin, &["profile", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["profile", "set", name, &arg], timeout_secs).await?;
     }
     if let Some(memory) = memory {
         let arg = format!("limits.memory={memory}");
-        cli::run_ok(cli_bin, &["profile", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["profile", "set", name, &arg], timeout_secs).await?;
     }
     Ok(())
 }
@@ -469,7 +469,7 @@ pub async fn set_profile_limits(
 /// `lxc storage volume set <pool> <name> <key>=<value>` genérico — igual
 /// patrón que `set_config_keys` pero sobre un volumen.
 pub async fn set_volume_config_keys(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     name: &str,
     pairs: &[(String, String)],
@@ -477,26 +477,26 @@ pub async fn set_volume_config_keys(
 ) -> Result<(), LxcError> {
     for (key, value) in pairs {
         let arg = format!("{key}={value}");
-        cli::run_ok(cli_bin, &["storage", "volume", "set", pool, name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["storage", "volume", "set", pool, name, &arg], timeout_secs).await?;
     }
     Ok(())
 }
 
 pub async fn rename_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     old: &str,
     new: &str,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["storage", "volume", "rename", pool, old, new], timeout_secs).await
+    cli::run_ok(target, &["storage", "volume", "rename", pool, old, new], timeout_secs).await
 }
 
 /// `lxc export <name> <ruta>` — backup completo (config + datos) a un
 /// tarball. Puede tardar minutos en instancias grandes; el caller (`main.rs`)
 /// usa un timeout más generoso, igual que `download_image`.
 pub async fn export_instance(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     path: &str,
     timeout_secs: u64,
@@ -515,19 +515,19 @@ pub async fn export_instance(
         // la pena async-ificar para un llamado que pasa una vez por export.
         let _ = std::fs::create_dir_all(parent);
     }
-    cli::run_ok(cli_bin, &["export", name, path], timeout_secs).await
+    cli::run_ok(target, &["export", name, path], timeout_secs).await
 }
 
 /// `lxc import <ruta>` — crea una instancia nueva a partir de un backup
 /// (`export_instance`). El nombre de la instancia resultante viene del backup
 /// mismo (metadata guardada al exportar), no se puede elegir acá.
-pub async fn import_backup(cli_bin: Cli, path: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["import", path], timeout_secs).await
+pub async fn import_backup(target: &Target, path: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["import", path], timeout_secs).await
 }
 
 /// `lxc network create <name> [<key>=<value>...]`.
 pub async fn create_network(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     pairs: &[(String, String)],
     timeout_secs: u64,
@@ -535,13 +535,13 @@ pub async fn create_network(
     let mut args = vec!["network".to_string(), "create".to_string(), name.to_string()];
     args.extend(pairs.iter().map(|(k, v)| format!("{k}={v}")));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    cli::run_ok(cli_bin, &args, timeout_secs).await
+    cli::run_ok(target, &args, timeout_secs).await
 }
 
 /// `lxc network attach <network> <instance> [<device>]` — sin nombre de
 /// device explícito, LXD/Incus usan el nombre de la red.
 pub async fn attach_network(
-    cli_bin: Cli,
+    target: &Target,
     network: &str,
     instance: &str,
     device: Option<&str>,
@@ -549,16 +549,16 @@ pub async fn attach_network(
 ) -> Result<(), LxcError> {
     match device {
         Some(device) => {
-            cli::run_ok(cli_bin, &["network", "attach", network, instance, device], timeout_secs).await
+            cli::run_ok(target, &["network", "attach", network, instance, device], timeout_secs).await
         }
-        None => cli::run_ok(cli_bin, &["network", "attach", network, instance], timeout_secs).await,
+        None => cli::run_ok(target, &["network", "attach", network, instance], timeout_secs).await,
     }
 }
 
 /// `lxc network detach <network> <instance> [<device>]` — inverso de
 /// `attach_network`.
 pub async fn detach_network(
-    cli_bin: Cli,
+    target: &Target,
     network: &str,
     instance: &str,
     device: Option<&str>,
@@ -566,33 +566,33 @@ pub async fn detach_network(
 ) -> Result<(), LxcError> {
     match device {
         Some(device) => {
-            cli::run_ok(cli_bin, &["network", "detach", network, instance, device], timeout_secs).await
+            cli::run_ok(target, &["network", "detach", network, instance, device], timeout_secs).await
         }
-        None => cli::run_ok(cli_bin, &["network", "detach", network, instance], timeout_secs).await,
+        None => cli::run_ok(target, &["network", "detach", network, instance], timeout_secs).await,
     }
 }
 
 /// `lxc config device override <inst> <dev> clave=valor...`.
 pub async fn override_device(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     device: &str,
     pairs: &[(String, String)],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &device_override_args(name, device, pairs), timeout_secs).await
+    run_owned(target, &device_override_args(name, device, pairs), timeout_secs).await
 }
 
 /// `lxc config unset <name> <clave>` por cada clave — quita el valor
 /// explícito de la instancia y vuelve a regir el del perfil (o el default).
 pub async fn unset_config_keys(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     keys: &[String],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     for key in keys {
-        cli::run_ok(cli_bin, &["config", "unset", name, key], timeout_secs).await?;
+        cli::run_ok(target, &["config", "unset", name, key], timeout_secs).await?;
     }
     Ok(())
 }
@@ -600,7 +600,7 @@ pub async fn unset_config_keys(
 /// `lxc file push|pull` — copia archivos o carpetas (`-r`) entre el host y la
 /// instancia. Puede tardar con árboles grandes; el caller usa el timeout largo.
 pub async fn transfer_file(
-    cli_bin: Cli,
+    target: &Target,
     push: bool,
     name: &str,
     local: &str,
@@ -608,42 +608,42 @@ pub async fn transfer_file(
     recursive: bool,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &file_args(push, name, local, remote, recursive), timeout_secs).await
+    run_owned(target, &file_args(push, name, local, remote, recursive), timeout_secs).await
 }
 
 /// `lxc config device add <inst> <dev> <tipo> [clave=valor...]` — `proxy`
 /// (publicar un puerto), `disk` (montar una carpeta del host), etc.
 pub async fn add_device(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     device: &str,
     kind: &str,
     pairs: &[(String, String)],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &device_add_args(name, device, kind, pairs), timeout_secs).await
+    run_owned(target, &device_add_args(name, device, kind, pairs), timeout_secs).await
 }
 
 /// `lxc config device remove <inst> <dev>`.
-pub async fn remove_device(cli_bin: Cli, name: &str, device: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["config", "device", "remove", name, device], timeout_secs).await
+pub async fn remove_device(target: &Target, name: &str, device: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["config", "device", "remove", name, device], timeout_secs).await
 }
 
 /// `lxc network delete <name>`.
-pub async fn delete_network(cli_bin: Cli, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(cli_bin, &["network", "delete", name], timeout_secs).await
+pub async fn delete_network(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["network", "delete", name], timeout_secs).await
 }
 
 /// `lxc network set <name> <clave>=<valor>` por cada par.
 pub async fn set_network_keys(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     pairs: &[(String, String)],
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     for (key, value) in pairs {
         let arg = format!("{key}={value}");
-        cli::run_ok(cli_bin, &["network", "set", name, &arg], timeout_secs).await?;
+        cli::run_ok(target, &["network", "set", name, &arg], timeout_secs).await?;
     }
     Ok(())
 }
@@ -652,52 +652,52 @@ pub async fn set_network_keys(
 /// imagen local. LXD exige que esté detenida (o `--force`, que la apaga sola:
 /// no se manda a propósito).
 pub async fn publish_instance(
-    cli_bin: Cli,
+    target: &Target,
     name: &str,
     alias: Option<&str>,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     match alias {
-        Some(alias) => cli::run_ok(cli_bin, &["publish", name, "--alias", alias], timeout_secs).await,
-        None => cli::run_ok(cli_bin, &["publish", name], timeout_secs).await,
+        Some(alias) => cli::run_ok(target, &["publish", name, "--alias", alias], timeout_secs).await,
+        None => cli::run_ok(target, &["publish", name], timeout_secs).await,
     }
 }
 
 /// `lxc image export <imagen> <directorio>` — guarda la imagen como tarball(s)
 /// dentro del directorio, que se crea si no existe.
-pub async fn export_image(cli_bin: Cli, image: &str, dir: &str, timeout_secs: u64) -> Result<(), LxcError> {
+pub async fn export_image(target: &Target, image: &str, dir: &str, timeout_secs: u64) -> Result<(), LxcError> {
     let _ = std::fs::create_dir_all(dir);
-    cli::run_ok(cli_bin, &["image", "export", image, dir], timeout_secs).await
+    cli::run_ok(target, &["image", "export", image, dir], timeout_secs).await
 }
 
 /// `lxc image import <archivo> [--alias <alias>]`.
 pub async fn import_image(
-    cli_bin: Cli,
+    target: &Target,
     path: &str,
     alias: Option<&str>,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
     match alias {
-        Some(alias) => cli::run_ok(cli_bin, &["image", "import", path, "--alias", alias], timeout_secs).await,
-        None => cli::run_ok(cli_bin, &["image", "import", path], timeout_secs).await,
+        Some(alias) => cli::run_ok(target, &["image", "import", path, "--alias", alias], timeout_secs).await,
+        None => cli::run_ok(target, &["image", "import", path], timeout_secs).await,
     }
 }
 
 /// `lxc storage volume snapshot <pool> <volumen> [<snapshot>]` (en Incus,
 /// `storage volume snapshot create ...`).
 pub async fn snapshot_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     volume: &str,
     snap: Option<&str>,
     timeout_secs: u64,
 ) -> Result<(), LxcError> {
-    run_owned(cli_bin, &volume_snapshot_args(cli_bin, pool, volume, snap), timeout_secs).await
+    run_owned(target, &volume_snapshot_args(target.cli, pool, volume, snap), timeout_secs).await
 }
 
 /// `lxc storage volume move <pool>/<volumen> <pool-destino>/<volumen>`.
 pub async fn move_volume(
-    cli_bin: Cli,
+    target: &Target,
     pool: &str,
     volume: &str,
     dest_pool: &str,
@@ -705,7 +705,7 @@ pub async fn move_volume(
 ) -> Result<(), LxcError> {
     let src = format!("{pool}/{volume}");
     let dst = format!("{dest_pool}/{volume}");
-    cli::run_ok(cli_bin, &["storage", "volume", "move", &src, &dst], timeout_secs).await
+    cli::run_ok(target, &["storage", "volume", "move", &src, &dst], timeout_secs).await
 }
 
 #[cfg(test)]

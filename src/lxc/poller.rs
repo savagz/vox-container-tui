@@ -5,6 +5,7 @@ use tokio::sync::{mpsc, watch};
 use crate::config::Config;
 use crate::event::AppEvent;
 
+use super::cli::Target;
 use super::{Backend, Inventory, fixtures, query};
 
 #[derive(Clone, Copy)]
@@ -16,21 +17,30 @@ enum Resource {
 /// Arranca las dos tareas de refresco en background, cada una con su propio
 /// intervalo (`poll.instances_secs` / `poll.inventory_secs`). Guardar en el panel
 /// de configuración empuja los intervalos nuevos por `config_rx` — recarga en
-/// caliente, sin reiniciar el proceso.
-pub fn spawn(backend: Backend, config_rx: watch::Receiver<Config>, tx: mpsc::Sender<AppEvent>) {
-    spawn_loop(backend, config_rx.clone(), tx.clone(), Resource::Instances);
-    spawn_loop(backend, config_rx, tx, Resource::Inventory);
+/// caliente, sin reiniciar el proceso. `project_rx` hace lo mismo con el
+/// proyecto elegido.
+pub fn spawn(
+    backend: Backend,
+    config_rx: watch::Receiver<Config>,
+    project_rx: watch::Receiver<Option<String>>,
+    tx: mpsc::Sender<AppEvent>,
+) {
+    spawn_loop(backend, config_rx.clone(), project_rx.clone(), tx.clone(), Resource::Instances);
+    spawn_loop(backend, config_rx, project_rx, tx, Resource::Inventory);
 }
 
 fn spawn_loop(
     backend: Backend,
     mut config_rx: watch::Receiver<Config>,
+    mut project_rx: watch::Receiver<Option<String>>,
     tx: mpsc::Sender<AppEvent>,
     resource: Resource,
 ) {
     tokio::spawn(async move {
         loop {
             let cfg = config_rx.borrow().clone();
+            let project = project_rx.borrow().clone();
+            let project = project.as_deref();
             let timeout_secs = cfg.ui.command_timeout_secs;
             let lang = cfg.ui.language;
             let interval_secs = match resource {
@@ -38,14 +48,23 @@ fn spawn_loop(
                 Resource::Inventory => cfg.poll.inventory_secs,
             };
 
-            match resource {
-                Resource::Instances => poll_instances(backend, lang, timeout_secs, &tx).await,
-                Resource::Inventory => poll_inventory(backend, lang, timeout_secs, &tx).await,
+            let poll = async {
+                match resource {
+                    Resource::Instances => poll_instances(backend, project, lang, timeout_secs, &tx).await,
+                    Resource::Inventory => poll_inventory(backend, project, lang, timeout_secs, &tx).await,
+                }
+            };
+            // Cambiar de proyecto corta la lectura en curso: su resultado ya no
+            // sirve y esperarla dejaría el tablero vacío más tiempo.
+            tokio::select! {
+                _ = poll => {}
+                Ok(()) = project_rx.changed() => continue,
             }
 
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(interval_secs.max(1))) => {}
                 _ = config_rx.changed() => {}
+                Ok(()) = project_rx.changed() => {}
             }
         }
     });
@@ -59,33 +78,36 @@ fn report_error(e: &super::cli::LxcError, lang: crate::i18n::Lang) -> String {
     e.localized(lang)
 }
 
+async fn send(tx: &mpsc::Sender<AppEvent>, project: Option<&str>, event: AppEvent) {
+    let project = project.map(str::to_string);
+    let _ = tx.send(AppEvent::Scoped { project, event: Box::new(event) }).await;
+}
+
 /// `pub(crate)` (no sólo de uso interno del loop): `main.rs` también la llama
 /// después de una acción exitosa (`spawn_action`), para refrescar ya mismo en
 /// vez de esperar al próximo tick de `poll.instances_secs`.
 pub(crate) async fn poll_instances(
     backend: Backend,
+    project: Option<&str>,
     lang: crate::i18n::Lang,
     timeout_secs: u64,
     tx: &mpsc::Sender<AppEvent>,
 ) {
     if backend.fixtures {
-        let _ = tx
-            .send(AppEvent::InstancesUpdated(fixtures::instances()))
-            .await;
+        send(tx, project, AppEvent::InstancesUpdated(fixtures::instances_in(project))).await;
         return;
     }
     let Some(cli) = backend.cli else {
-        let _ = tx
-            .send(AppEvent::LxcError(report_error(&super::cli::LxcError::NotInstalled, lang)))
-            .await;
+        send(tx, project, AppEvent::LxcError(report_error(&super::cli::LxcError::NotInstalled, lang))).await;
         return;
     };
-    match query::list_instances(cli, timeout_secs).await {
+    let target = Target { cli, project: project.map(str::to_string) };
+    match query::list_instances(&target, timeout_secs).await {
         Ok(instances) => {
-            let _ = tx.send(AppEvent::InstancesUpdated(instances)).await;
+            send(tx, project, AppEvent::InstancesUpdated(instances)).await;
         }
         Err(e) => {
-            let _ = tx.send(AppEvent::LxcError(report_error(&e, lang))).await;
+            send(tx, project, AppEvent::LxcError(report_error(&e, lang))).await;
         }
     }
 }
@@ -95,6 +117,7 @@ pub(crate) async fn poll_instances(
 /// después de una acción exitosa.
 pub(crate) async fn poll_inventory(
     backend: Backend,
+    project: Option<&str>,
     lang: crate::i18n::Lang,
     timeout_secs: u64,
     tx: &mpsc::Sender<AppEvent>,
@@ -107,17 +130,20 @@ pub(crate) async fn poll_inventory(
             pools: fixtures::pools(),
             volumes: fixtures::volumes(),
             profiles: fixtures::profiles(),
+            projects: fixtures::projects(),
+            current_project: Some(super::DEFAULT_PROJECT.to_string()),
         };
-        let _ = tx.send(AppEvent::InventoryUpdated(inventory)).await;
+        send(tx, project, AppEvent::InventoryUpdated(inventory)).await;
         return;
     }
     let Some(cli) = backend.cli else {
         // Ya se reportó "no instalado" desde poll_instances; no hay que repetirlo.
         return;
     };
-    let (inventory, error) = query::inventory(cli, timeout_secs).await;
-    let _ = tx.send(AppEvent::InventoryUpdated(inventory)).await;
+    let target = Target { cli, project: project.map(str::to_string) };
+    let (inventory, error) = query::inventory(&target, timeout_secs).await;
+    send(tx, project, AppEvent::InventoryUpdated(inventory)).await;
     if let Some(e) = error {
-        let _ = tx.send(AppEvent::LxcError(report_error(&e, lang))).await;
+        send(tx, project, AppEvent::LxcError(report_error(&e, lang))).await;
     }
 }

@@ -439,6 +439,41 @@ pub struct ProfileInfo {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct ProjectInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub config: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub used_by: Vec<String>,
+}
+
+impl ProjectInfo {
+    /// Con `features.<x>` apagado el proyecto no tiene entidades propias de ese
+    /// tipo: lo que lista (y lo que se borre) es del proyecto `default`.
+    pub fn inherits(&self, feature: &str) -> bool {
+        self.name != DEFAULT_PROJECT && self.config.get(feature).map(String::as_str) != Some("true")
+    }
+
+    pub fn instance_count(&self) -> usize {
+        self.used_by.iter().filter(|url| instance_ref(url).is_some()).count()
+    }
+}
+
+pub const DEFAULT_PROJECT: &str = "default";
+
+/// `/1.0/instances/<nombre>[?project=<proyecto>]` → (nombre, proyecto). `None`
+/// si la URL es de otra cosa (perfil, imagen, volumen). Sin `project` la
+/// instancia es de `default`.
+pub fn instance_ref(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("/1.0/instances/")?;
+    let (name, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let project = query.split('&').find_map(|pair| pair.strip_prefix("project=")).unwrap_or(DEFAULT_PROJECT);
+    Some((name, project))
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct StoragePool {
     pub name: String,
     #[serde(default)]
@@ -488,6 +523,10 @@ pub struct Inventory {
     pub pools: Vec<StoragePool>,
     pub volumes: Vec<VolumeEntry>,
     pub profiles: Vec<ProfileInfo>,
+    /// Vacío si el servidor no maneja proyectos o no se pudieron listar.
+    pub projects: Vec<ProjectInfo>,
+    /// Proyecto actual del cliente: el que aplica si no se eligió otro acá.
+    pub current_project: Option<String>,
 }
 
 /// Backend resuelto una vez al arranque: qué binario correr (si hay) y si estamos

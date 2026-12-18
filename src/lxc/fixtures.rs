@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::{
     CatalogImage, ImageAlias, ImageInfo, Instance, InstanceSnapshot, InstanceStatus, NetworkInfo,
-    ProfileInfo, ServerEnvironment, ServerInfo, StoragePool, VolumeEntry,
+    ProfileInfo, ProjectInfo, ServerEnvironment, ServerInfo, StoragePool, VolumeEntry,
 };
 
 /// Modo fixtures: datos falsos en vez de correr `incus`/`lxc` de verdad. Se activa
@@ -97,6 +97,44 @@ pub fn instances() -> Vec<Instance> {
     ]
 }
 
+/// Instancias del proyecto elegido: `lab` tiene una sola, propia; cualquier
+/// otro (o ninguno) muestra las de `default`.
+pub fn instances_in(project: Option<&str>) -> Vec<Instance> {
+    if project != Some("lab") {
+        return instances();
+    }
+    instances()
+        .into_iter()
+        .take(1)
+        .map(|i| Instance { name: "lab-web".into(), snapshots: vec![], ..i })
+        .collect()
+}
+
+/// Dos proyectos; `lab` hereda las redes de `default`, como los que se crean
+/// sin tocar las opciones.
+pub fn projects() -> Vec<ProjectInfo> {
+    let config = |networks: &str| {
+        [("features.images", "true"), ("features.networks", networks), ("features.profiles", "true")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    vec![
+        ProjectInfo {
+            name: "default".into(),
+            description: "Default project".into(),
+            config: config("true"),
+            used_by: instances().iter().map(|i| format!("/1.0/instances/{}", i.name)).collect(),
+        },
+        ProjectInfo {
+            name: "lab".into(),
+            description: "Laboratorio".into(),
+            config: config("false"),
+            used_by: vec!["/1.0/instances/lab-web?project=lab".into(), "/1.0/profiles/default?project=lab".into()],
+        },
+    ]
+}
+
 pub fn server_info() -> ServerInfo {
     ServerInfo {
         api_version: "1.0".into(),
@@ -113,7 +151,11 @@ pub fn networks() -> Vec<NetworkInfo> {
         name: "incusbr0".into(),
         kind: "bridge".into(),
         managed: true,
-        used_by: vec!["/1.0/instances/voxpbx-01".into(), "/1.0/instances/db-cache".into()],
+        used_by: vec![
+            "/1.0/instances/lab-web?project=lab".into(),
+            "/1.0/instances/voxpbx-01".into(),
+            "/1.0/instances/db-cache".into(),
+        ],
         config: BTreeMap::from([("ipv4.address".to_string(), "10.10.10.1/24".to_string())]),
     }]
 }

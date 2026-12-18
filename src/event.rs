@@ -24,6 +24,9 @@ pub enum AppEvent {
     /// Resultado de una acción disparada por el usuario (start/stop/delete/...):
     /// mensaje para el toast y si fue éxito.
     ActionResult { message: String, ok: bool },
+    /// Dato leído de un proyecto puntual. Si mientras tanto se eligió otro, la
+    /// respuesta llega tarde y `App` la descarta.
+    Scoped { project: Option<String>, event: Box<AppEvent> },
     SysSnapshot(HostSnapshot),
     /// SIGTERM/SIGINT recibido a nivel de proceso: hay que salir ya para restaurar la terminal.
     Shutdown,

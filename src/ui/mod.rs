@@ -63,10 +63,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
         widgets::form::render(frame, frame.area(), form, &app.theme, app.lang);
     }
     if let Some(confirm) = &app.confirm {
-        widgets::confirm::render(frame, frame.area(), confirm, &app.theme, app.lang);
+        let project = app.confirm_project(&confirm.action);
+        widgets::confirm::render(frame, frame.area(), confirm, project, &app.theme, app.lang);
     }
     if let Some(state) = &app.image_catalog {
         widgets::image_catalog::render(frame, frame.area(), state, &app.theme, app.lang);
+    }
+    if let Some(picker) = &app.project_picker {
+        widgets::project_picker::render(frame, frame.area(), picker, app.active_project(), &app.theme, app.lang);
     }
     if app.help_open {
         widgets::help::render(frame, frame.area(), app);
@@ -132,6 +136,7 @@ mod tests {
     fn app() -> App {
         let config = Config::default();
         let (config_tx, _config_rx) = watch::channel(config.clone());
+        let (project_tx, _project_rx) = watch::channel(None);
         // Fuerza modo fixtures en los tests, sin importar el host donde corran.
         unsafe {
             std::env::set_var("VOXCONTAINER_FIXTURES", "1");
@@ -139,7 +144,7 @@ mod tests {
         let backend = Backend::detect();
         App::new(
             config,
-            Reload { config: config_tx },
+            Reload { config: config_tx, project: project_tx },
             backend,
             SystemCheckState::new(crate::i18n::Lang::default()),
         )
@@ -391,6 +396,8 @@ mod tests {
             pools: fixtures::pools(),
             volumes: fixtures::volumes(),
             profiles: fixtures::profiles(),
+            projects: fixtures::projects(),
+            current_project: Some("default".to_string()),
         }));
         app
     }
@@ -784,6 +791,136 @@ mod tests {
         app.active_tab = Tab::Network;
         press(&mut app, KeyCode::Char('u'));
         assert_eq!(app.form.as_ref().unwrap().values[0], "voxpbx-01");
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer.content.chunks(width as usize).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
+    }
+
+    fn scoped(project: Option<&str>, event: AppEvent) -> AppEvent {
+        AppEvent::Scoped { project: project.map(str::to_string), event: Box::new(event) }
+    }
+
+    /// Elige `lab` en el selector y entrega sus instancias.
+    fn lab_app() -> App {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        app.on_event(scoped(Some("lab"), AppEvent::InstancesUpdated(fixtures::instances_in(Some("lab")))));
+        app
+    }
+
+    #[test]
+    fn cambiar_de_proyecto_limpia_la_vista_y_avisa_al_poller() {
+        let mut app = loaded_app();
+        let project_rx = app.reload.project.subscribe();
+        app.active_tab = Tab::Containers;
+        app.filter_input = "vox".into();
+        press(&mut app, KeyCode::F(2));
+        draw_all_sizes(&app);
+        // El cursor arranca en el proyecto actual del cliente.
+        assert_eq!(app.project_picker.as_ref().unwrap().row, 0);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+
+        assert!(app.project_picker.is_none());
+        assert_eq!(app.project.as_deref(), Some("lab"));
+        assert_eq!(project_rx.borrow().as_deref(), Some("lab"));
+        assert!(app.instances.is_empty() && app.filter_input.is_empty());
+        assert!(app.selected_instance_name.is_none() && app.inventory.networks.is_empty());
+        // Sin instancias cargadas, una tecla de ciclo de vida no actúa.
+        press(&mut app, KeyCode::Char('x'));
+        assert!(app.take_pending().is_none());
+    }
+
+    #[test]
+    fn una_respuesta_tardia_del_proyecto_anterior_se_descarta() {
+        let mut app = lab_app();
+        app.on_event(scoped(None, AppEvent::InstancesUpdated(fixtures::instances())));
+        app.on_event(scoped(None, AppEvent::LxcError("viejo".into())));
+        assert_eq!(app.instances.len(), 1);
+        assert_eq!(app.selected_instance_name.as_deref(), Some("lab-web"));
+        assert!(app.lxc_error.is_none());
+    }
+
+    #[test]
+    fn esc_cierra_el_selector_sin_cambiar_de_proyecto() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.project_picker.is_none() && app.project.is_none());
+        assert_eq!(app.instances.len(), fixtures::instances().len());
+    }
+
+    #[test]
+    fn el_proyecto_se_ve_en_la_cabecera_y_en_la_confirmacion() {
+        let mut app = lab_app();
+        for (lang, text) in [(crate::i18n::Lang::Es, "PROYECTO lab"), (crate::i18n::Lang::En, "PROJECT lab")] {
+            app.lang = lang;
+            assert!(screen(&app, 80, 24).contains(text), "{}", screen(&app, 80, 24));
+        }
+        app.lang = crate::i18n::Lang::Es;
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Delete);
+        assert!(screen(&app, 120, 40).contains("proyecto: lab"));
+    }
+
+    /// `lab` no tiene redes propias: borrar una desde ahí borra la de `default`.
+    #[test]
+    fn lo_heredado_se_avisa_y_se_confirma_como_de_default() {
+        let mut app = lab_app();
+        app.inventory.networks = fixtures::networks();
+        app.active_tab = Tab::Network;
+        assert!(screen(&app, 120, 40).contains("heredado de default"));
+        press(&mut app, KeyCode::Delete);
+        assert!(screen(&app, 120, 40).contains("proyecto: default"));
+        press(&mut app, KeyCode::Esc);
+        app.active_tab = Tab::Profiles;
+        assert!(!screen(&app, 120, 40).contains("heredado de default"));
+    }
+
+    #[test]
+    fn desconectar_red_ofrece_solo_instancias_del_proyecto_activo() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Network;
+        press(&mut app, KeyCode::Char('u'));
+        let options = app.form.as_ref().unwrap().select_options[0].clone().unwrap();
+        assert_eq!(options, ["voxpbx-01", "db-cache"]);
+
+        let mut app = lab_app();
+        app.inventory.networks = fixtures::networks();
+        app.active_tab = Tab::Network;
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.form.as_ref().unwrap().select_options[0].clone().unwrap(), ["lab-web"]);
+    }
+
+    #[test]
+    fn el_atajo_de_proyecto_no_tapa_el_de_salir() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        for lang in [crate::i18n::Lang::Es, crate::i18n::Lang::En] {
+            app.lang = lang;
+            for width in 150..=220 {
+                let text = screen(&app, width, 44);
+                assert!(text.contains(" F2") && text.contains("Q\u{a0}"), "{width}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn con_un_solo_proyecto_la_interfaz_no_cambia() {
+        let mut app = loaded_app();
+        app.inventory.projects.truncate(1);
+        let text = screen(&app, 160, 40);
+        assert!(!text.contains("PROYECTO") && !text.contains("F2"), "{text}");
+        app.inventory.projects.clear();
+        press(&mut app, KeyCode::F(2));
+        assert!(app.project_picker.is_none() && app.toast.is_some());
     }
 
     #[test]

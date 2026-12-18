@@ -40,12 +40,17 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         .map(|s| s.environment.server_version.as_str())
         .unwrap_or("—");
 
-    let target = Line::from(vec![
+    let mut target = vec![
         Span::styled("BACKEND ", theme.label_style()),
         Span::styled(backend_label(app), theme.readout_style()),
-        Span::styled(format!("  ·  {server_version}"), theme.label_style()),
-    ]);
-    frame.render_widget(Paragraph::new(target), cols[0]);
+    ];
+    // Antes que la versión: si el ancho no alcanza, lo que se corta es ella.
+    if let Some(project) = app.project_label() {
+        target.push(Span::styled(format!("  ·  {} ", i18n::t(app.lang, Key::HeaderProject)), theme.label_style()));
+        target.push(Span::styled(project.to_string(), theme.readout_style()));
+    }
+    target.push(Span::styled(format!("  ·  {server_version}"), theme.label_style()));
+    frame.render_widget(Paragraph::new(Line::from(target)), cols[0]);
 
     let running = app
         .instances

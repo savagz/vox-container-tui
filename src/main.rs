@@ -21,7 +21,7 @@ use crossterm::event::{Event, EventStream};
 use event::AppEvent;
 use futures_util::StreamExt;
 use i18n::{Key, Lang};
-use lxc::cli::Cli;
+use lxc::cli::Target;
 use lxc::Backend;
 use setup::{SystemCheckMode, SystemCheckOutcome, SystemCheckState};
 use theme::{Status, Theme};
@@ -172,12 +172,13 @@ async fn run_app(
     let backend = Backend::detect();
 
     let (config_tx, config_rx) = watch::channel(config.clone());
+    let (project_tx, project_rx) = watch::channel(None);
 
     spawn_tick_task(tx.clone(), tick_rate);
     sysmon::spawn(tx.clone());
-    lxc::poller::spawn(backend, config_rx, tx.clone());
+    lxc::poller::spawn(backend, config_rx, project_rx, tx.clone());
 
-    let mut app = App::new(config, Reload { config: config_tx }, backend, system_check);
+    let mut app = App::new(config, Reload { config: config_tx, project: project_tx }, backend, system_check);
 
     terminal.draw(|frame| ui::draw(frame, &app))?;
 
@@ -192,12 +193,18 @@ async fn run_app(
                 }
                 PendingAction::Console(name) => {
                     let message = match backend.cli {
-                        Some(cli) => run_console(terminal, cli, &name, &mut input, app.lang),
+                        Some(cli) => {
+                            let target = Target { cli, project: app.project.clone() };
+                            run_console(terminal, &target, &name, &mut input, app.lang)
+                        }
                         None => i18n::t(app.lang, Key::MainNoRealBackend).to_string(),
                     };
                     app.toast = Some((message, Status::Info));
                 }
-                other => spawn_action(backend, app.config.ui.command_timeout_secs, app.lang, other, tx.clone()),
+                other => {
+                    let timeout_secs = app.config.ui.command_timeout_secs;
+                    spawn_action(backend, app.project.clone(), timeout_secs, app.lang, other, tx.clone());
+                },
             }
         }
 
@@ -219,6 +226,7 @@ enum ActionOutcome {
 
 fn spawn_action(
     backend: Backend,
+    project: Option<String>,
     timeout_secs: u64,
     lang: Lang,
     action: PendingAction,
@@ -229,7 +237,8 @@ fn spawn_action(
     // no a la barra de avisos.
     let is_remote_fetch = matches!(action, PendingAction::FetchRemoteImages);
     tokio::spawn(async move {
-        match execute_action(backend, timeout_secs, lang, action).await {
+        let scoped = |event| AppEvent::Scoped { project: project.clone(), event: Box::new(event) };
+        match execute_action(backend, project.clone(), timeout_secs, lang, action).await {
             Ok(ActionOutcome::Done(message)) => {
                 let _ = tx.send(AppEvent::ActionResult { message, ok: true }).await;
                 // Sin esto, start/stop/crear/borrar/etc. sólo se veían
@@ -238,15 +247,15 @@ fn spawn_action(
                 // hasta varios segundos) — refresca ya mismo, el tick
                 // periódico sigue andando igual como respaldo.
                 tokio::join!(
-                    lxc::poller::poll_instances(backend, lang, timeout_secs, &tx),
-                    lxc::poller::poll_inventory(backend, lang, timeout_secs, &tx),
+                    lxc::poller::poll_instances(backend, project.as_deref(), lang, timeout_secs, &tx),
+                    lxc::poller::poll_inventory(backend, project.as_deref(), lang, timeout_secs, &tx),
                 );
             }
             Ok(ActionOutcome::Log { name, log }) => {
-                let _ = tx.send(AppEvent::InstanceLog { name, log }).await;
+                let _ = tx.send(scoped(AppEvent::InstanceLog { name, log })).await;
             }
             Ok(ActionOutcome::Info { name, info }) => {
-                let _ = tx.send(AppEvent::InstanceInfo { name, info }).await;
+                let _ = tx.send(scoped(AppEvent::InstanceInfo { name, info })).await;
             }
             Ok(ActionOutcome::RemoteCatalog(catalog)) => {
                 let _ = tx.send(AppEvent::RemoteImagesFetched(Ok(catalog))).await;
@@ -315,6 +324,7 @@ fn format_pool_volumes(lang: Lang, volumes: impl Iterator<Item = (String, String
 /// fixtures (macOS sin LXD, o `VOXCONTAINER_FIXTURES=1`).
 async fn execute_action(
     backend: Backend,
+    project: Option<String>,
     timeout_secs: u64,
     lang: Lang,
     action: PendingAction,
@@ -375,71 +385,72 @@ async fn execute_action(
     let Some(cli) = backend.cli else {
         return Err(lxc::cli::LxcError::NotInstalled.localized(lang));
     };
+    let target = &Target { cli, project };
 
     let timeout_secs = action_timeout(&action, timeout_secs);
     match action {
         PendingAction::Start(name) => {
-            actions::start(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::start(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionStartedTemplate, &name)))
         }
         PendingAction::Stop(name) => {
-            actions::stop(cli, &name, false, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::stop(target, &name, false, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionStoppedTemplate, &name)))
         }
         PendingAction::ForceStop(name) => {
-            actions::stop(cli, &name, true, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::stop(target, &name, true, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionForceStoppedTemplate, &name)))
         }
         PendingAction::Resume(name) => {
-            actions::resume(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::resume(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionStartedTemplate, &name)))
         }
         PendingAction::Restart(name) => {
-            actions::restart(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::restart(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionRestartedTemplate, &name)))
         }
         PendingAction::Pause(name) => {
-            actions::pause(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::pause(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionPausedTemplate, &name)))
         }
         PendingAction::Launch { image, name, start: true, opts } => {
-            actions::launch(cli, &image, &name, &opts, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::launch(target, &image, &name, &opts, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionLaunchedTemplate, &name, &image)))
         }
         PendingAction::Launch { image, name, start: false, opts } => {
-            actions::init_stopped(cli, &image, &name, &opts, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::init_stopped(target, &image, &name, &opts, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionCreatedStoppedTemplate, &name, &image)))
         }
         PendingAction::Copy { src, dst } => {
-            actions::copy(cli, &src, &dst, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::copy(target, &src, &dst, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionClonedTemplate, &src, &dst)))
         }
         PendingAction::Rename { old, new } => {
-            actions::rename(cli, &old, &new, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::rename(target, &old, &new, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionRenamedTemplate, &old, &new)))
         }
         PendingAction::SetConfigKeys { name, pairs } => {
-            actions::set_config_keys(cli, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::set_config_keys(target, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionConfigKeysUpdatedTemplate, &name)))
         }
         PendingAction::Snapshot { name, snap } => {
-            actions::snapshot(cli, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::snapshot(target, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionSnapshotCreatedTemplate, &name, &snap)))
         }
         PendingAction::Restore { name, snap } => {
-            actions::restore(cli, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::restore(target, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionRestoredTemplate, &name, &snap)))
         }
         PendingAction::DeleteSnapshot { name, snap } => {
-            actions::delete_snapshot(cli, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_snapshot(target, &name, &snap, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionSnapshotDeletedTemplate, &name, &snap)))
         }
         PendingAction::DeleteInstance(name) => {
-            actions::delete_instance(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_instance(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionDeletedTemplate, &name)))
         }
         PendingAction::SetLimits { name, cpu, memory } => {
-            actions::set_limits(cli, &name, cpu.as_deref(), memory.as_deref(), timeout_secs)
+            actions::set_limits(target, &name, cpu.as_deref(), memory.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionLimitsUpdatedTemplate, &name)))
@@ -448,7 +459,7 @@ async fn execute_action(
             if old_alias.as_deref() == Some(new_alias.as_str()) {
                 return Ok(ActionOutcome::Done(i18n::t(lang, Key::ImagesAliasUnchanged).to_string()));
             }
-            actions::set_image_alias(cli, &fingerprint, old_alias.as_deref(), &new_alias, timeout_secs)
+            actions::set_image_alias(target, &fingerprint, old_alias.as_deref(), &new_alias, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(
@@ -459,37 +470,37 @@ async fn execute_action(
             )))
         }
         PendingAction::CreateProfile { name, description } => {
-            actions::create_profile(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::create_profile(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             if let Some(description) = description {
-                actions::set_profile_description(cli, &name, &description, timeout_secs)
+                actions::set_profile_description(target, &name, &description, timeout_secs)
                     .await
                     .map_err(|e| e.localized(lang))?;
             }
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionProfileCreatedTemplate, &name)))
         }
         PendingAction::DeleteProfile(name) => {
-            actions::delete_profile(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_profile(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionProfileDeletedTemplate, &name)))
         }
         PendingAction::SetProfileLimits { name, cpu, memory } => {
-            actions::set_profile_limits(cli, &name, cpu.as_deref(), memory.as_deref(), timeout_secs)
+            actions::set_profile_limits(target, &name, cpu.as_deref(), memory.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionLimitsUpdatedTemplate, &name)))
         }
         PendingAction::FetchProfileShow(name) => {
-            let info = query::profile_show(cli, &name, timeout_secs)
+            let info = query::profile_show(target, &name, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name, info })
         }
         PendingAction::DeleteImage(fingerprint) => {
-            actions::delete_image(cli, &fingerprint, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_image(target, &fingerprint, timeout_secs).await.map_err(|e| e.localized(lang))?;
             let label: String = fingerprint.chars().take(12).collect();
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionImageDeletedTemplate, &label)))
         }
         PendingAction::AssignProfiles { name, profiles } => {
-            actions::assign_profiles(cli, &name, &profiles, timeout_secs)
+            actions::assign_profiles(target, &name, &profiles, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(
@@ -500,13 +511,13 @@ async fn execute_action(
             )))
         }
         PendingAction::SetProfileDescription { name, description } => {
-            actions::set_profile_description(cli, &name, &description, timeout_secs)
+            actions::set_profile_description(target, &name, &description, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionProfileDescriptionUpdatedTemplate, &name)))
         }
         PendingAction::FetchLog(name) => {
-            let log = query::instance_log(cli, &name, timeout_secs)
+            let log = query::instance_log(target, &name, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Log { name, log })
@@ -515,71 +526,71 @@ async fn execute_action(
             // Un error en cualquiera de los dos comandos no debe tirar el popup
             // entero: se muestra el mensaje de error en la sección que falló y
             // se sigue mostrando la otra, como hace `query::inventory`.
-            let info = match query::instance_info(cli, &name, timeout_secs).await {
+            let info = match query::instance_info(target, &name, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
-            let config = match query::instance_config_show(cli, &name, timeout_secs).await {
+            let config = match query::instance_config_show(target, &name, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
             Ok(ActionOutcome::Info { name, info: combine_info_and_config(info, config) })
         }
         PendingAction::FetchRemoteImages => {
-            let catalog = query::list_remote_catalog(cli, lxc::DOWNLOAD_REMOTES, timeout_secs)
+            let catalog = query::list_remote_catalog(target, lxc::DOWNLOAD_REMOTES, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::RemoteCatalog(catalog))
         }
         PendingAction::DownloadImage { reference, alias } => {
-            actions::download_image(cli, &reference, alias.as_deref(), timeout_secs)
+            actions::download_image(target, &reference, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             let label = alias.unwrap_or(reference);
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionImageDownloadedTemplate, &label)))
         }
         PendingAction::CreateVolume { pool, name, size } => {
-            actions::create_volume(cli, &pool, &name, size.as_deref(), timeout_secs)
+            actions::create_volume(target, &pool, &name, size.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeCreatedTemplate, &name, &pool)))
         }
         PendingAction::DeleteVolume { pool, name } => {
-            actions::delete_volume(cli, &pool, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_volume(target, &pool, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeDeletedTemplate, &name, &pool)))
         }
         PendingAction::AttachVolume { pool, name, instance, path } => {
-            actions::attach_volume(cli, &pool, &name, &instance, &path, timeout_secs)
+            actions::attach_volume(target, &pool, &name, &instance, &path, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeAttachedTemplate, &name, &instance)))
         }
         PendingAction::DetachVolume { pool, name, instance } => {
-            actions::detach_volume(cli, &pool, &name, &instance, timeout_secs)
+            actions::detach_volume(target, &pool, &name, &instance, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeDetachedTemplate, &name, &instance)))
         }
         PendingAction::CreatePool { name, driver, source } => {
-            actions::create_pool(cli, &name, &driver, source.as_deref(), timeout_secs)
+            actions::create_pool(target, &name, &driver, source.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionPoolCreatedTemplate, &name, &driver)))
         }
         PendingAction::DeletePool(name) => {
-            actions::delete_pool(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_pool(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionPoolDeletedTemplate, &name)))
         }
         PendingAction::FetchStorageInfo(pool) => {
-            let show = match query::storage_show(cli, &pool, timeout_secs).await {
+            let show = match query::storage_show(target, &pool, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
-            let info = match query::storage_pool_info(cli, &pool, timeout_secs).await {
+            let info = match query::storage_pool_info(target, &pool, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
-            let volumes = match query::list_storage_volumes(cli, &pool, timeout_secs).await {
+            let volumes = match query::list_storage_volumes(target, &pool, timeout_secs).await {
                 Ok(vols) => {
                     format_pool_volumes(lang, vols.into_iter().map(|v| (v.name, v.kind, v.content_type)))
                 }
@@ -588,129 +599,129 @@ async fn execute_action(
             Ok(ActionOutcome::Info { name: pool, info: combine_storage_info(show, info, volumes) })
         }
         PendingAction::SetVolumeConfigKeys { pool, name, pairs } => {
-            actions::set_volume_config_keys(cli, &pool, &name, &pairs, timeout_secs)
+            actions::set_volume_config_keys(target, &pool, &name, &pairs, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionVolumeConfigUpdatedTemplate, &name)))
         }
         PendingAction::RenameVolume { pool, old, new } => {
-            actions::rename_volume(cli, &pool, &old, &new, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::rename_volume(target, &pool, &old, &new, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeRenamedTemplate, &old, &new)))
         }
         PendingAction::ExportInstance { name, path } => {
-            actions::export_instance(cli, &name, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::export_instance(target, &name, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionInstanceExportedTemplate, &name, &path)))
         }
         PendingAction::ImportBackup { path } => {
-            actions::import_backup(cli, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::import_backup(target, &path, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionBackupImportedTemplate, &path)))
         }
         PendingAction::CreateNetwork { name, pairs } => {
-            actions::create_network(cli, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::create_network(target, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionNetworkCreatedTemplate, &name)))
         }
         PendingAction::AttachNetwork { network, instance, device } => {
-            actions::attach_network(cli, &network, &instance, device.as_deref(), timeout_secs)
+            actions::attach_network(target, &network, &instance, device.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionNetworkAttachedTemplate, &network, &instance)))
         }
         PendingAction::DetachNetwork { network, instance, device } => {
-            actions::detach_network(cli, &network, &instance, device.as_deref(), timeout_secs)
+            actions::detach_network(target, &network, &instance, device.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionNetworkDetachedTemplate, &network, &instance)))
         }
         PendingAction::OverrideDevice { name, device, pairs } => {
-            actions::override_device(cli, &name, &device, &pairs, timeout_secs)
+            actions::override_device(target, &name, &device, &pairs, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionDeviceOverriddenTemplate, &device, &name)))
         }
         PendingAction::UnsetConfigKeys { name, keys } => {
-            actions::unset_config_keys(cli, &name, &keys, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::unset_config_keys(target, &name, &keys, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionConfigKeysUnsetTemplate, &name, &keys.join(","))))
         }
         PendingAction::TransferFile { name, push, local, remote, recursive } => {
-            actions::transfer_file(cli, push, &name, &local, &remote, recursive, timeout_secs)
+            actions::transfer_file(target, push, &name, &local, &remote, recursive, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             let key = if push { Key::MainActionFilePushedTemplate } else { Key::MainActionFilePulledTemplate };
             Ok(ActionOutcome::Done(tpl2(lang, key, &local, &name)))
         }
         PendingAction::AddDevice { name, device, kind, pairs } => {
-            actions::add_device(cli, &name, &device, &kind, &pairs, timeout_secs)
+            actions::add_device(target, &name, &device, &kind, &pairs, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionDeviceAddedTemplate, &device, &name)))
         }
         PendingAction::RemoveDevice { name, device } => {
-            actions::remove_device(cli, &name, &device, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::remove_device(target, &name, &device, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionDeviceRemovedTemplate, &device, &name)))
         }
         PendingAction::DeleteNetwork(name) => {
-            actions::delete_network(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::delete_network(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionNetworkDeletedTemplate, &name)))
         }
         PendingAction::SetNetworkKeys { name, pairs } => {
-            actions::set_network_keys(cli, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::set_network_keys(target, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionNetworkConfigUpdatedTemplate, &name)))
         }
         PendingAction::FetchNetworkInfo(name) => {
-            let show = match query::network_show(cli, &name, timeout_secs).await {
+            let show = match query::network_show(target, &name, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
-            let leases = match query::network_leases(cli, &name, timeout_secs).await {
+            let leases = match query::network_leases(target, &name, timeout_secs).await {
                 Ok(s) => s,
                 Err(e) => e.localized(lang),
             };
             Ok(ActionOutcome::Info { name, info: combine_network_info(show, leases) })
         }
         PendingAction::PublishInstance { name, alias } => {
-            actions::publish_instance(cli, &name, alias.as_deref(), timeout_secs)
+            actions::publish_instance(target, &name, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionInstancePublishedTemplate, &name)))
         }
         PendingAction::FetchImageInfo(name) => {
-            let info = query::image_info(cli, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            let info = query::image_info(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name, info })
         }
         PendingAction::ExportImage { image, dir } => {
-            actions::export_image(cli, &image, &dir, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            actions::export_image(target, &image, &dir, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionImageExportedTemplate, &image, &dir)))
         }
         PendingAction::ImportImage { path, alias } => {
-            actions::import_image(cli, &path, alias.as_deref(), timeout_secs)
+            actions::import_image(target, &path, alias.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionImageImportedTemplate, &path)))
         }
         PendingAction::FetchVolumeInfo { pool, volume } => {
-            let info = query::volume_show(cli, &pool, &volume, timeout_secs)
+            let info = query::volume_show(target, &pool, &volume, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name: format!("{pool}/{volume}"), info })
         }
         PendingAction::SnapshotVolume { pool, volume, snap } => {
-            actions::snapshot_volume(cli, &pool, &volume, snap.as_deref(), timeout_secs)
+            actions::snapshot_volume(target, &pool, &volume, snap.as_deref(), timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeSnapshotTemplate, &volume, &pool)))
         }
         PendingAction::MoveVolume { pool, volume, dest_pool } => {
-            actions::move_volume(cli, &pool, &volume, &dest_pool, timeout_secs)
+            actions::move_volume(target, &pool, &volume, &dest_pool, timeout_secs)
                 .await
                 .map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionVolumeMovedTemplate, &volume, &dest_pool)))
         }
         PendingAction::FetchOperations => {
-            let info = query::operation_list(cli, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            let info = query::operation_list(target, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name: i18n::t(lang, Key::InfoTitleOperations).to_string(), info })
         }
         PendingAction::FetchWarnings => {
-            let info = query::warning_list(cli, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            let info = query::warning_list(target, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name: i18n::t(lang, Key::InfoTitleWarnings).to_string(), info })
         }
         PendingAction::RunFix(_) | PendingAction::Console(_) => {
@@ -841,7 +852,7 @@ fn run_fix(terminal: &mut ratatui::DefaultTerminal, command: &[String], input: &
 /// contenedor, heredando la terminal real — `lxc exec` necesita el tty.
 fn run_console(
     terminal: &mut ratatui::DefaultTerminal,
-    cli: Cli,
+    target: &Target,
     name: &str,
     input: &mut Input,
     lang: Lang,
@@ -849,9 +860,10 @@ fn run_console(
     input.stop();
     ratatui::restore();
 
-    println!("\n>> {} exec {name} -- sh -c 'exec bash || exec sh'\n", cli.binary());
-    let status = std::process::Command::new(cli.binary())
-        .args(["exec", name, "--", "sh", "-c", "exec bash || exec sh"])
+    let args = target.args(&["exec", name, "--", "sh", "-c", "exec bash || exec sh"]);
+    println!("\n>> {} {}\n", target.cli.binary(), args.join(" "));
+    let status = std::process::Command::new(target.cli.binary())
+        .args(&args)
         .status();
 
     println!("\n{}", i18n::t(lang, Key::MainPressEnterToReturn));

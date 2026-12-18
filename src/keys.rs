@@ -18,6 +18,8 @@ pub enum AppAction {
     Help,
     /// Referencia de comandos de LXD/Incus (modal de sólo lectura).
     Docs,
+    /// Selector de proyecto (global).
+    Projects,
     /// Filtro por nombre/estado en la tabla de `CONTAINERS`.
     Filter,
     // Acciones de ciclo de vida sobre la instancia seleccionada (pestaña CONTAINERS):
@@ -105,6 +107,7 @@ pub fn action_for(key: KeyEvent) -> Option<AppAction> {
         }
         KeyCode::Char('c') => Some(AppAction::OpenConfig),
         KeyCode::F(1) => Some(AppAction::OpenConfig),
+        KeyCode::F(2) => Some(AppAction::Projects),
         KeyCode::Tab => Some(AppAction::NextTab),
         KeyCode::BackTab => Some(AppAction::PrevTab),
         KeyCode::Char(d @ '1'..='9') => {

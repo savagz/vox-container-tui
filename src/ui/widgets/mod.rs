@@ -8,4 +8,5 @@ pub mod help_bar;
 pub mod image_catalog;
 pub mod info;
 pub mod panel;
+pub mod project_picker;
 pub mod sidebar;

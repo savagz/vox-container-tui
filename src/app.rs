@@ -11,8 +11,8 @@ use crate::event::AppEvent;
 use crate::i18n::{self, Key, Lang};
 use crate::keys::{self, AppAction};
 use crate::lxc::{
-    Backend, CatalogImage, Instance, Inventory, InstanceStatus, LaunchOptions, StoragePool, VolumeEntry,
-    STORAGE_DRIVERS,
+    Backend, CatalogImage, Instance, Inventory, InstanceStatus, LaunchOptions, ProjectInfo, StoragePool,
+    VolumeEntry, DEFAULT_PROJECT, STORAGE_DRIVERS, instance_ref,
 };
 use crate::setup::{SystemCheckMode, SystemCheckOutcome, SystemCheckState};
 use crate::sysmon::snapshot::HostSnapshot;
@@ -24,6 +24,8 @@ use crate::ui::tabs::Tab;
 /// timeout de comandos se aplican solos, sin reiniciar el proceso.
 pub struct Reload {
     pub config: watch::Sender<Config>,
+    /// Proyecto elegido, ver `App::project`.
+    pub project: watch::Sender<Option<String>>,
 }
 
 /// Acciones de escritura sobre instancias/dependencias. Se resuelven fuera de
@@ -311,6 +313,14 @@ impl ImageCatalogState {
     }
 }
 
+/// Selector de proyecto (`F2`). Guarda la lista tal como estaba al abrirlo: un
+/// refresco del inventario no debe mover las filas bajo el cursor.
+#[derive(Debug, Clone)]
+pub struct ProjectPicker {
+    pub projects: Vec<ProjectInfo>,
+    pub row: usize,
+}
+
 pub struct App {
     pub should_quit: bool,
     pub active_tab: Tab,
@@ -325,6 +335,9 @@ pub struct App {
     pub confirm: Option<ConfirmState>,
     pub form: Option<ActionForm>,
     pub image_catalog: Option<ImageCatalogState>,
+    /// Proyecto elegido en la TUI; `None` = ninguno, manda el del cliente.
+    pub project: Option<String>,
+    pub project_picker: Option<ProjectPicker>,
     pub pending: Option<PendingAction>,
     pub toast: Option<(String, Status)>,
     pub help_open: bool,
@@ -395,6 +408,8 @@ impl App {
             confirm: None,
             form: None,
             image_catalog: None,
+            project: None,
+            project_picker: None,
             pending: None,
             toast: None,
             help_open: false,
@@ -477,9 +492,114 @@ impl App {
                 let status = if ok { Status::Ok } else { Status::Error };
                 self.toast = Some((message, status));
             }
+            AppEvent::Scoped { project, event } => {
+                if project == self.project {
+                    self.on_event(*event);
+                }
+            }
             AppEvent::SysSnapshot(snapshot) => self.host = snapshot,
             AppEvent::Shutdown => self.should_quit = true,
         }
+    }
+
+    /// Proyecto sobre el que actúan los comandos, si se conoce.
+    pub fn active_project(&self) -> Option<&str> {
+        self.project.as_deref().or(self.inventory.current_project.as_deref())
+    }
+
+    /// Proyecto a mostrar en pantalla: con un único proyecto y sin haber
+    /// elegido nada no aporta, y la interfaz queda como siempre.
+    pub fn project_label(&self) -> Option<&str> {
+        if self.project.is_none() && self.inventory.projects.len() < 2 {
+            return None;
+        }
+        self.active_project()
+    }
+
+    /// Las entidades de `feature` que se ven en el proyecto activo son en
+    /// realidad del proyecto `default`.
+    pub fn inherits(&self, feature: &str) -> bool {
+        self.active_project()
+            .and_then(|name| self.inventory.projects.iter().find(|p| p.name == name))
+            .is_some_and(|p| p.inherits(feature))
+    }
+
+    /// Proyecto al que pertenece lo que se está por confirmar. Los pools son
+    /// del servidor, no de un proyecto.
+    pub fn confirm_project(&self, action: &ConfirmAction) -> Option<&str> {
+        let label = self.project_label()?;
+        let feature = match action {
+            ConfirmAction::DeletePool(_) => return None,
+            ConfirmAction::DeleteNetwork(_) => "features.networks",
+            ConfirmAction::DeleteImage(_) => "features.images",
+            ConfirmAction::DeleteProfile(_) => "features.profiles",
+            ConfirmAction::DeleteVolume { .. } => "features.storage.volumes",
+            _ => return Some(label),
+        };
+        Some(if self.inherits(feature) { DEFAULT_PROJECT } else { label })
+    }
+
+    fn open_project_picker(&mut self) {
+        let projects = self.inventory.projects.clone();
+        if projects.is_empty() {
+            self.toast = Some((i18n::t(self.lang, Key::ToastNoProjects).to_string(), Status::Warning));
+            return;
+        }
+        let row = projects.iter().position(|p| Some(p.name.as_str()) == self.active_project()).unwrap_or(0);
+        self.project_picker = Some(ProjectPicker { projects, row });
+    }
+
+    /// Devuelve `true` si el selector sigue abierto.
+    fn on_project_picker_key(&mut self, picker: &mut ProjectPicker, key: KeyEvent) -> bool {
+        let last = picker.projects.len().saturating_sub(1);
+        match keys::action_for(key) {
+            Some(AppAction::Up) => picker.row = picker.row.saturating_sub(1),
+            Some(AppAction::Down) => picker.row = (picker.row + 1).min(last),
+            Some(AppAction::Top) => picker.row = 0,
+            Some(AppAction::Bottom) => picker.row = last,
+            Some(AppAction::Enter) => {
+                if let Some(project) = picker.projects.get(picker.row) {
+                    self.switch_project(project.name.clone());
+                }
+                return false;
+            }
+            Some(AppAction::Back | AppAction::Projects | AppAction::Quit) => return false,
+            _ => {}
+        }
+        true
+    }
+
+    /// Pasa a trabajar sobre `name`. Todo lo leído del proyecto anterior se
+    /// descarta ya mismo: si quedara en pantalla hasta el próximo refresco, una
+    /// tecla podría actuar sobre una instancia homónima del proyecto nuevo.
+    fn switch_project(&mut self, name: String) {
+        if self.project.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        self.toast = Some((i18n::t(self.lang, Key::ToastProjectTemplate).replacen("{}", &name, 1), Status::Info));
+        self.project = Some(name);
+
+        self.instances.clear();
+        self.prev_cpu.clear();
+        self.selected_instance_name = None;
+        self.filter_input.clear();
+        self.containers_row = 0;
+        self.snapshot_row = 0;
+        self.image_row = 0;
+        self.profile_row = 0;
+        self.network_row = 0;
+        self.storage_volume_row = 0;
+        self.storage_drill = None;
+        self.log_text = None;
+        self.log_loading = false;
+        self.lxc_error = None;
+        // Servidor, pools y la lista de proyectos no dependen del proyecto.
+        self.inventory.networks.clear();
+        self.inventory.images.clear();
+        self.inventory.volumes.clear();
+        self.inventory.profiles.clear();
+
+        let _ = self.reload.project.send(self.project.clone());
     }
 
     fn on_instances_updated(&mut self, instances: Vec<Instance>) {
@@ -588,6 +708,13 @@ impl App {
             return;
         }
 
+        if let Some(mut picker) = self.project_picker.take() {
+            if self.on_project_picker_key(&mut picker, key) {
+                self.project_picker = Some(picker);
+            }
+            return;
+        }
+
         if self.filter_active {
             self.on_filter_key(key);
             return;
@@ -616,6 +743,7 @@ impl App {
                 self.docs_scroll = 0;
                 self.docs_backend = self.backend.cli.unwrap_or(crate::lxc::cli::Cli::Lxc);
             }
+            Some(AppAction::Projects) => self.open_project_picker(),
             Some(AppAction::Refresh) => match self.active_tab {
                 Tab::SystemCheck => {
                     self.system_check.recheck();
@@ -1318,7 +1446,7 @@ impl App {
             return;
         };
         let instances = self.instance_names();
-        let used_by = vol.used_by.first().and_then(|url| url.rsplit('/').next()).unwrap_or_default().to_string();
+        let used_by = vol.used_by.first().and_then(|url| instance_ref(url)).map(|(name, _)| name).unwrap_or_default().to_string();
         let default_instance = if instances.contains(&used_by) {
             used_by
         } else {
@@ -1406,7 +1534,8 @@ impl App {
     }
 
     /// Precarga las instancias que hoy usan la red (`used_by` trae URLs
-    /// `/1.0/instances/<nombre>[?project=...]`; las de perfiles se ignoran).
+    /// `/1.0/instances/<nombre>[?project=...]`; las de perfiles y las de otros
+    /// proyectos se ignoran).
     /// Si ninguna instancia la usa directamente, ofrece todas. El valor
     /// inicial es la instancia seleccionada en CONTAINERS si está entre las
     /// opciones: la primera de `used_by` puede ser cualquier instancia en
@@ -1419,8 +1548,9 @@ impl App {
         let mut instances: Vec<String> = net
             .used_by
             .iter()
-            .filter_map(|url| url.strip_prefix("/1.0/instances/"))
-            .map(|rest| rest.split('?').next().unwrap_or(rest).to_string())
+            .filter_map(|url| instance_ref(url))
+            .filter(|(_, project)| self.active_project().is_none_or(|active| active == *project))
+            .map(|(name, _)| name.to_string())
             .collect();
         if instances.is_empty() {
             instances = self.instance_names();

@@ -45,9 +45,12 @@ pub enum PendingAction {
     /// `start: false` crea la instancia detenida (`lxc init`) — para setear
     /// límites antes del primer boot.
     Launch { image: String, name: String, start: bool, opts: LaunchOptions },
-    Copy { src: String, dst: String },
+    /// `project`: proyecto de destino si es otro que el activo.
+    Copy { src: String, dst: String, project: Option<String> },
     /// `lxc move <old> <new>` — renombra la instancia.
     Rename { old: String, new: String },
+    /// `lxc move <old> <new> --target-project <project>`.
+    MoveToProject { old: String, new: String, project: String },
     Snapshot { name: String, snap: String },
     Restore { name: String, snap: String },
     DeleteSnapshot { name: String, snap: String },
@@ -648,6 +651,23 @@ impl App {
         }
     }
 
+    /// Agrega el selector de proyecto de destino, parado en el activo. Con un
+    /// solo proyecto el formulario queda como siempre.
+    fn with_project_field(&self, mut form: ActionForm) -> ActionForm {
+        let Some(active) = self.active_project().filter(|_| self.inventory.projects.len() > 1) else {
+            return form;
+        };
+        form.labels.push(i18n::t(self.lang, Key::FormLabelDestProject));
+        form.values.push(active.to_string());
+        form.select_options.push(Some(self.inventory.projects.iter().map(|p| p.name.clone()).collect()));
+        form
+    }
+
+    /// Proyecto elegido en el campo de `with_project_field`, si no es el activo.
+    fn other_project(&self, form: &ActionForm) -> Option<String> {
+        form.values.get(1).filter(|p| self.active_project() != Some(p.as_str())).cloned()
+    }
+
     fn open_new_project_form(&mut self) {
         // Un campo vacío = no agregar ese device al perfil.
         let optional = |names: Vec<String>| -> Vec<String> {
@@ -1018,20 +1038,20 @@ impl App {
                 });
             }
             AppAction::Clone => {
-                self.form = Some(ActionForm::new(
+                self.form = Some(self.with_project_field(ActionForm::new(
                     FormKind::Clone,
                     name.clone(),
                     vec![i18n::t(self.lang, Key::FormLabelDestName)],
                     vec![format!("{name}-copy")],
-                ));
+                )));
             }
             AppAction::Move => {
-                self.form = Some(ActionForm::new(
+                self.form = Some(self.with_project_field(ActionForm::new(
                     FormKind::Rename,
                     name.clone(),
                     vec![i18n::t(self.lang, Key::FormLabelNewName)],
                     vec![name.clone()],
-                ));
+                )));
             }
             AppAction::Snapshot => {
                 self.form = Some(ActionForm::new(
@@ -2121,12 +2141,26 @@ impl App {
                 self.pending = Some(PendingAction::Copy {
                     src: form.target.clone(),
                     dst,
+                    project: self.other_project(&form),
                 });
             }
             FormKind::Rename => {
                 let new_name = form.values[0].trim().to_string();
                 if new_name.is_empty() {
                     self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrNewNameRequired)));
+                    return;
+                }
+                if let Some(project) = self.other_project(&form) {
+                    // En marcha sería una migración en vivo: Incus la rechaza
+                    // fuera de un cluster y con contenedores exige CRIU.
+                    let stopped =
+                        self.instances.iter().any(|i| i.name == form.target && i.status == InstanceStatus::Stopped);
+                    if !stopped {
+                        self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrMoveNeedsStopped)));
+                        return;
+                    }
+                    self.pending =
+                        Some(PendingAction::MoveToProject { old: form.target.clone(), new: new_name, project });
                     return;
                 }
                 if new_name == form.target {

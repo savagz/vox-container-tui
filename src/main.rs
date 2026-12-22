@@ -431,9 +431,20 @@ async fn execute_action(
             actions::init_stopped(target, &image, &name, &opts, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionCreatedStoppedTemplate, &name, &image)))
         }
-        PendingAction::Copy { src, dst } => {
-            actions::copy(target, &src, &dst, timeout_secs).await.map_err(|e| e.localized(lang))?;
-            Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionClonedTemplate, &src, &dst)))
+        PendingAction::Copy { src, dst, project } => {
+            actions::copy(target, &src, &dst, project.as_deref(), timeout_secs)
+                .await
+                .map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(match project {
+                Some(project) => tpl2(lang, Key::MainActionClonedToProjectTemplate, &src, &project),
+                None => tpl2(lang, Key::MainActionClonedTemplate, &src, &dst),
+            }))
+        }
+        PendingAction::MoveToProject { old, new, project } => {
+            actions::move_to_project(target, &old, &new, &project, timeout_secs)
+                .await
+                .map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl2(lang, Key::MainActionMovedToProjectTemplate, &old, &project)))
         }
         PendingAction::Rename { old, new } => {
             actions::rename(target, &old, &new, timeout_secs).await.map_err(|e| e.localized(lang))?;
@@ -772,6 +783,7 @@ fn action_timeout(action: &PendingAction, base: u64) -> u64 {
         PendingAction::FetchRemoteImages | PendingAction::DownloadImage { .. } => lxc::DOWNLOAD_TIMEOUT_SECS,
         PendingAction::Launch { .. }
         | PendingAction::Copy { .. }
+        | PendingAction::MoveToProject { .. }
         | PendingAction::Snapshot { .. }
         | PendingAction::Restore { .. }
         | PendingAction::DeleteSnapshot { .. }
@@ -807,6 +819,7 @@ fn describe(lang: Lang, action: &PendingAction) -> &'static str {
         PendingAction::Launch { .. } => i18n::t(lang, Key::MainDescribeLaunch),
         PendingAction::Copy { .. } => i18n::t(lang, Key::MainDescribeCopy),
         PendingAction::Rename { .. } => i18n::t(lang, Key::MainDescribeRename),
+        PendingAction::MoveToProject { .. } => i18n::t(lang, Key::MainDescribeMoveToProject),
         PendingAction::SetConfigKeys { .. } => i18n::t(lang, Key::MainDescribeConfigKeys),
         PendingAction::Snapshot { .. } => "snapshot",
         PendingAction::Restore { .. } => i18n::t(lang, Key::MainDescribeRestore),
@@ -1012,6 +1025,8 @@ mod tests {
         };
         assert_eq!(action_timeout(&launch, 10), lxc::LONG_OP_TIMEOUT_SECS);
         assert_eq!(action_timeout(&PendingAction::Stop("web01".into()), 10), lxc::SHUTDOWN_TIMEOUT_SECS);
+        let mv = PendingAction::MoveToProject { old: "a".into(), new: "a".into(), project: "lab".into() };
+        assert_eq!(action_timeout(&mv, 10), lxc::LONG_OP_TIMEOUT_SECS);
         assert_eq!(action_timeout(&PendingAction::DeleteProfile("p".into()), 10), 10);
         // Un timeout configurado mayor que el piso se respeta.
         assert_eq!(action_timeout(&PendingAction::Stop("web01".into()), 600), 600);

@@ -183,6 +183,8 @@ The same dialog manages projects:
 - Projects with their own networks need OVN.
 - Only empty projects can be deleted; `--force` is never used. The `default` project, the active one and the current project of your client cannot be deleted from the TUI.
 
+When there is more than one project, the clone (`d`) and rename/move (`m`) forms also offer a target project. An instance has to be stopped before moving it to another project, and the profiles it uses must exist there.
+
 ## Configuration
 
 VOXContainerTUI works without any configuration file. Settings can be edited from the overlay opened with `c`, and changes apply immediately without restarting.

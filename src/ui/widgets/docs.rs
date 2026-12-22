@@ -215,6 +215,8 @@ fn entries() -> Vec<Entry> {
         both("project show <p> / project info <p>", "F2 I", "config y uso de límites", "config and limit usage"),
         both("project set <p> <clave>=<valor>", "F2 O", "cambia la config del proyecto", "changes the project config"),
         both("project delete <p>", "F2 Supr", "borra un proyecto vacío", "deletes an empty project"),
+        both("copy <inst> <nombre> --target-project <p>", "D", "clona la instancia en otro proyecto", "clones the instance into another project"),
+        both("move <inst> <nombre> --target-project <p>", "M", "mueve la instancia (detenida) a otro proyecto", "moves the (stopped) instance to another project"),
         both("project switch <p>", "", "cambia el proyecto del cliente, también fuera de la TUI", "switches the client's project, outside the TUI too"),
         both("remote list / remote add <nombre> <url|token>", "", "otros servidores y catálogos", "other servers and catalogs"),
         both("cluster list", "", "miembros del cluster", "cluster members"),

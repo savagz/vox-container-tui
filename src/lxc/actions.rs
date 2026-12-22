@@ -144,8 +144,35 @@ pub async fn init_stopped(
     run_owned(target, &launch_args(create_stopped_verb(target.cli), image, name, opts), timeout_secs).await
 }
 
-pub async fn copy(target: &Target, src: &str, dst: &str, timeout_secs: u64) -> Result<(), LxcError> {
-    cli::run_ok(target, &["copy", src, dst], timeout_secs).await
+/// Argumentos de `lxc copy|move <src> <dst> [--target-project <p>]`. El
+/// `--project` global sólo fija el proyecto de origen.
+pub fn transfer_args<'a>(verb: &'a str, src: &'a str, dst: &'a str, project: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = vec![verb, src, dst];
+    if let Some(project) = project {
+        args.extend(["--target-project", project]);
+    }
+    args
+}
+
+/// `project`: proyecto de destino, `None` = el mismo de la instancia.
+pub async fn copy(
+    target: &Target,
+    src: &str,
+    dst: &str,
+    project: Option<&str>,
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    cli::run_ok(target, &transfer_args("copy", src, dst, project), timeout_secs).await
+}
+
+pub async fn move_to_project(
+    target: &Target,
+    src: &str,
+    dst: &str,
+    project: &str,
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    cli::run_ok(target, &transfer_args("move", src, dst, Some(project)), timeout_secs).await
 }
 
 /// `lxc move <old> <new>` — renombra la instancia (o la mueve de storage pool
@@ -888,6 +915,16 @@ mod tests {
         );
         assert_eq!(project_set_args("lab", &pairs), v(&["project", "set", "lab", "features.images=true", "restricted=false"]));
         assert_eq!(description_line(r#"a "b" \c"#), r#"description: "a \"b\" \\c""#);
+    }
+
+    #[test]
+    fn copiar_y_mover_fijan_el_proyecto_de_destino_aparte_del_de_origen() {
+        assert_eq!(transfer_args("copy", "web", "web2", None), ["copy", "web", "web2"]);
+        let target = Target { cli: Cli::Lxc, project: Some("lab".into()) };
+        assert_eq!(
+            target.args(&transfer_args("move", "web", "web", Some("default"))),
+            ["--project", "lab", "move", "web", "web", "--target-project", "default"]
+        );
     }
 
     #[test]

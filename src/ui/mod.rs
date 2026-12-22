@@ -1045,6 +1045,58 @@ mod tests {
     }
 
     #[test]
+    fn clonar_en_otro_proyecto_lo_pide_como_destino() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Char('d'));
+        assert!(screen(&app, 80, 24).contains("PROYECTO DESTINO"));
+        press(&mut app, KeyCode::Enter);
+        // Sin cambiarlo, el comando es el de siempre.
+        assert!(matches!(app.take_pending(), Some(PendingAction::Copy { project: None, .. })));
+
+        press(&mut app, KeyCode::Char('d'));
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.take_pending(), Some(PendingAction::Copy { project: Some(p), .. }) if p == "lab"));
+    }
+
+    #[test]
+    fn mover_a_otro_proyecto_conserva_el_nombre_y_exige_que_este_detenida() {
+        let mut app = loaded_app();
+        app.active_tab = Tab::Containers;
+        let name = app.selected_instance().unwrap().name.clone();
+        app.instances.iter_mut().find(|i| i.name == name).unwrap().status = crate::lxc::InstanceStatus::Running;
+        press(&mut app, KeyCode::Char('m'));
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.take_pending().is_none());
+        assert!(app.form.as_ref().unwrap().error.is_some());
+
+        app.instances.iter_mut().find(|i| i.name == name).unwrap().status = crate::lxc::InstanceStatus::Stopped;
+        press(&mut app, KeyCode::Enter);
+        match app.take_pending() {
+            Some(PendingAction::MoveToProject { old, new, project }) => {
+                assert_eq!((old, new, project.as_str()), (name.clone(), name, "lab"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn con_un_solo_proyecto_clonar_y_renombrar_no_piden_destino() {
+        let mut app = loaded_app();
+        app.inventory.projects.truncate(1);
+        app.active_tab = Tab::Containers;
+        press(&mut app, KeyCode::Char('m'));
+        assert_eq!(app.form.as_ref().unwrap().labels.len(), 1);
+        type_text(&mut app, "x");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.take_pending(), Some(PendingAction::Rename { .. })));
+    }
+
+    #[test]
     fn override_de_device_pide_nombre_y_claves() {
         let mut app = loaded_app();
         app.active_tab = Tab::Containers;

@@ -44,6 +44,8 @@ fn title_for(kind: FormKind, lang: Lang) -> &'static str {
         FormKind::ImportImage => i18n::t(lang, Key::FormTitleImportImage),
         FormKind::SnapshotVolume => i18n::t(lang, Key::FormTitleSnapshotVolume),
         FormKind::MoveVolume => i18n::t(lang, Key::FormTitleMoveVolume),
+        FormKind::NewProject => i18n::t(lang, Key::FormTitleNewProject),
+        FormKind::ProjectConfigKeys => i18n::t(lang, Key::FormTitleProjectConfigKeys),
     }
 }
 

@@ -11,7 +11,7 @@ use crate::theme::Theme;
 
 use super::panel;
 
-/// Selector de proyecto (`F2`, desde cualquier pestaña). `active` es el
+/// Selector y administración de proyectos (`F2`, desde cualquier pestaña). `active` es el
 /// proyecto sobre el que está trabajando la TUI ahora.
 pub fn render(
     frame: &mut Frame,
@@ -33,7 +33,7 @@ pub fn render(
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .margin(1)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(1), Constraint::Length(2)])
         .split(inner);
 
     let header = Row::new([
@@ -66,11 +66,28 @@ pub fn render(
     ];
     frame.render_widget(Table::new(rows, widths).header(header).column_spacing(1), areas[0]);
 
-    let keys = Line::from(vec![
-        Span::styled(" ENTER ", theme.plate_style(theme.ok)),
-        Span::styled(i18n::t(lang, Key::HbSelect), theme.label_style()),
-        Span::styled(" ESC ", theme.plate_style(theme.accent_tertiary)),
-        Span::styled(i18n::t(lang, Key::Cancel), theme.label_style()),
-    ]);
+    let shortcut = |key: &str, color, label| {
+        [
+            Span::styled(format!(" {key} "), theme.plate_style(color)),
+            Span::styled(format!(" {} ", i18n::t(lang, label).trim()), theme.label_style()),
+        ]
+    };
+    let keys = vec![
+        Line::from_iter(
+            [shortcut("ENTER", theme.ok, Key::HbSelect), shortcut("ESC", theme.accent_tertiary, Key::Cancel)]
+                .into_iter()
+                .flatten(),
+        ),
+        Line::from_iter(
+            [
+                shortcut("N", theme.accent_secondary, Key::HbNew),
+                shortcut("I", theme.accent_secondary, Key::HbInfo),
+                shortcut("O", theme.accent_secondary, Key::HbConfigKeys),
+                shortcut(i18n::t(lang, Key::DeleteKeyName), theme.error, Key::HbDelete),
+            ]
+            .into_iter()
+            .flatten(),
+        ),
+    ];
     frame.render_widget(Paragraph::new(keys), areas[1]);
 }

@@ -59,6 +59,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(form) = &app.config_form {
         config_form::render(frame, frame.area(), form, &app.theme);
     }
+    // Antes que formularios y confirmaciones: se abren desde el selector y van encima.
+    if let Some(picker) = &app.project_picker {
+        widgets::project_picker::render(frame, frame.area(), picker, app.active_project(), &app.theme, app.lang);
+    }
     if let Some(form) = &app.form {
         widgets::form::render(frame, frame.area(), form, &app.theme, app.lang);
     }
@@ -68,9 +72,6 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     if let Some(state) = &app.image_catalog {
         widgets::image_catalog::render(frame, frame.area(), state, &app.theme, app.lang);
-    }
-    if let Some(picker) = &app.project_picker {
-        widgets::project_picker::render(frame, frame.area(), picker, app.active_project(), &app.theme, app.lang);
     }
     if app.help_open {
         widgets::help::render(frame, frame.area(), app);
@@ -921,6 +922,126 @@ mod tests {
         app.inventory.projects.clear();
         press(&mut app, KeyCode::F(2));
         assert!(app.project_picker.is_none() && app.toast.is_some());
+    }
+
+    #[test]
+    fn crear_proyecto_manda_features_y_devices_del_perfil() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Char('n'));
+        draw_all_sizes(&app);
+        // El formulario se dibuja encima del selector, que sigue abierto.
+        let text = screen(&app, 80, 24);
+        assert!(text.contains("LXC PROJECT CREATE") && text.contains("RED (perfil default)"), "{text}");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.form.as_ref().unwrap().error.is_some());
+        type_text(&mut app, "qa");
+        press(&mut app, KeyCode::Enter);
+        match app.take_pending() {
+            Some(PendingAction::CreateProject { name, description, config, pool, network }) => {
+                assert_eq!((name.as_str(), description), ("qa", None));
+                let config: Vec<_> = config.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                assert_eq!(
+                    config,
+                    [("features.images", "true"), ("features.profiles", "true"), ("features.networks", "false")]
+                );
+                assert_eq!(pool.as_deref(), Some(fixtures::pools()[0].name.as_str()));
+                assert_eq!(network.as_deref(), Some("incusbr0"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(app.project_picker.is_some());
+    }
+
+    /// Sin perfiles propios, agregarle devices al perfil `default` modificaría
+    /// el del proyecto `default`.
+    #[test]
+    fn crear_proyecto_sin_perfiles_propios_no_toca_el_perfil_compartido() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Char('n'));
+        type_text(&mut app, "qa");
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Tab);
+        }
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        let Some(PendingAction::CreateProject { config, pool, network, .. }) = app.take_pending() else { panic!() };
+        assert!(config.contains(&("features.profiles".to_string(), "false".to_string())));
+        assert!(pool.is_none() && network.is_none());
+    }
+
+    #[test]
+    fn borrar_proyecto_exige_el_nombre_y_protege_los_que_estan_en_uso() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.confirm.is_none() && app.toast.is_some());
+
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Delete);
+        // El proyecto es del servidor: no se muestra "proyecto: ..." aparte.
+        assert!(!screen(&app, 120, 40).contains("proyecto: "));
+        type_text(&mut app, "la");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.take_pending().is_none());
+        type_text(&mut app, "b");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.take_pending(), Some(PendingAction::DeleteProject(name)) if name == "lab"));
+
+        // El elegido en la TUI y el actual del cliente tampoco se borran.
+        let mut app = lab_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.confirm.is_none());
+        let mut app = loaded_app();
+        app.project = Some("default".into());
+        app.inventory.current_project = Some("lab".into());
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Delete);
+        assert!(app.confirm.is_none());
+    }
+
+    #[test]
+    fn info_y_config_de_proyecto_salen_del_selector() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('i'));
+        assert!(matches!(app.take_pending(), Some(PendingAction::FetchProjectInfo(name)) if name == "lab"));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('o'));
+        type_text(&mut app, "limits.instances=5,restricted=false");
+        press(&mut app, KeyCode::Enter);
+        match app.take_pending() {
+            Some(PendingAction::SetProjectKeys { name, pairs }) => assert_eq!((name.as_str(), pairs.len()), ("lab", 2)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn el_selector_se_actualiza_sin_mover_el_cursor_de_proyecto() {
+        let mut app = loaded_app();
+        press(&mut app, KeyCode::F(2));
+        press(&mut app, KeyCode::Down);
+        let mut inventory = app.inventory.clone();
+        let mut nuevo = inventory.projects[1].clone();
+        nuevo.name = "kilo".into();
+        inventory.projects.insert(1, nuevo);
+        app.on_event(AppEvent::InventoryUpdated(inventory.clone()));
+        let picker = app.project_picker.as_ref().unwrap();
+        assert_eq!((picker.projects.len(), picker.row), (3, 2));
+        // Borrado el que estaba bajo el cursor, queda uno válido.
+        inventory.projects.truncate(1);
+        app.on_event(AppEvent::InventoryUpdated(inventory));
+        assert_eq!(app.project_picker.as_ref().unwrap().row, 0);
+        for lang in [crate::i18n::Lang::Es, crate::i18n::Lang::En] {
+            app.lang = lang;
+            let text = screen(&app, 80, 24);
+            assert!(text.contains(crate::i18n::t(lang, crate::i18n::Key::HbConfigKeys)), "{text}");
+            assert!(text.contains(crate::i18n::t(lang, crate::i18n::Key::DeleteKeyName)), "{text}");
+        }
     }
 
     #[test]

@@ -348,6 +348,16 @@ pub fn instance_config_show(name: &str) -> String {
     )
 }
 
+pub fn project_show(name: &str) -> String {
+    format!(
+        "-- modo fixtures --\nname: {name}\ndescription: \"\"\nconfig:\n  features.images: \"true\"\n  features.networks: \"false\"\n  features.profiles: \"true\"\nused_by: []\n"
+    )
+}
+
+pub fn project_info(_name: &str) -> String {
+    "-- modo fixtures --\nRESOURCE    LIMIT      USAGE\nCONTAINERS  UNLIMITED  1\n".to_string()
+}
+
 pub fn network_show(name: &str) -> String {
     format!(
         "-- modo fixtures --\nname: {name}\ntype: bridge\nconfig:\n  ipv4.address: 10.50.0.1/24\n  ipv4.nat: \"true\"\n  ipv6.address: none\nmanaged: true\nstatus: Created\n"

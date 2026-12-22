@@ -304,6 +304,12 @@ fn combine_network_info(show: String, leases: String) -> String {
     format!("== lxc network show ==\n{}\n== lxc network list-leases ==\n{}", show.trim_end(), leases.trim_end())
 }
 
+/// Une `lxc project show` y `lxc project info` para el popup del selector de
+/// proyectos (tecla `i`).
+fn combine_project_info(show: String, info: String) -> String {
+    format!("== lxc project show ==\n{}\n== lxc project info ==\n{}", show.trim_end(), info.trim_end())
+}
+
 /// Lista de volúmenes de un pool como texto plano para el popup combinado —
 /// `- nombre (tipo, content_type)` por línea, o un aviso si el pool no tiene
 /// ninguno.
@@ -376,6 +382,10 @@ async fn execute_action(
             }
             PendingAction::FetchWarnings => {
                 ActionOutcome::Info { name: i18n::t(lang, Key::InfoTitleWarnings).to_string(), info: fixtures::warning_list() }
+            }
+            PendingAction::FetchProjectInfo(name) => {
+                let info = combine_project_info(fixtures::project_show(&name), fixtures::project_info(&name));
+                ActionOutcome::Info { name, info }
             }
             PendingAction::FetchRemoteImages => ActionOutcome::RemoteCatalog(fixtures::remote_images()),
             other => ActionOutcome::Done(tpl1(lang, Key::MainFixturesSimulatedTemplate, describe(lang, &other))),
@@ -724,6 +734,30 @@ async fn execute_action(
             let info = query::warning_list(target, timeout_secs).await.map_err(|e| e.localized(lang))?;
             Ok(ActionOutcome::Info { name: i18n::t(lang, Key::InfoTitleWarnings).to_string(), info })
         }
+        PendingAction::CreateProject { name, description, config, pool, network } => {
+            actions::create_project(target, &name, description.as_deref(), &config, timeout_secs)
+                .await
+                .map_err(|e| e.localized(lang))?;
+            let created = Target { cli, project: Some(name.clone()) };
+            actions::add_default_profile_devices(&created, pool.as_deref(), network.as_deref(), timeout_secs)
+                .await
+                .map_err(|e| tpl2(lang, Key::MainProjectIncompleteTemplate, &name, &e.localized(lang)))?;
+            Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionProjectCreatedTemplate, &name)))
+        }
+        PendingAction::SetProjectKeys { name, pairs } => {
+            actions::set_project_keys(target, &name, &pairs, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionConfigKeysUpdatedTemplate, &name)))
+        }
+        PendingAction::DeleteProject(name) => {
+            actions::delete_project(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            Ok(ActionOutcome::Done(tpl1(lang, Key::MainActionProjectDeletedTemplate, &name)))
+        }
+        PendingAction::FetchProjectInfo(name) => {
+            let show = query::project_show(target, &name, timeout_secs).await.map_err(|e| e.localized(lang))?;
+            let info =
+                query::project_info(target, &name, timeout_secs).await.unwrap_or_else(|e| e.localized(lang));
+            Ok(ActionOutcome::Info { name, info: combine_project_info(show, info) })
+        }
         PendingAction::RunFix(_) | PendingAction::Console(_) => {
             Err(i18n::t(lang, Key::MainDescribeAction).to_string())
         }
@@ -811,10 +845,14 @@ fn describe(lang: Lang, action: &PendingAction) -> &'static str {
         PendingAction::ImportImage { .. } => i18n::t(lang, Key::MainDescribeImportImage),
         PendingAction::SnapshotVolume { .. } => i18n::t(lang, Key::MainDescribeSnapshotVolume),
         PendingAction::MoveVolume { .. } => i18n::t(lang, Key::MainDescribeMoveVolume),
+        PendingAction::CreateProject { .. } => i18n::t(lang, Key::MainDescribeCreateProject),
+        PendingAction::SetProjectKeys { .. } => i18n::t(lang, Key::MainDescribeConfigKeys),
+        PendingAction::DeleteProject(_) => i18n::t(lang, Key::MainDescribeDeleteProject),
         PendingAction::FetchStorageInfo(_)
         | PendingAction::FetchNetworkInfo(_)
         | PendingAction::FetchImageInfo(_)
         | PendingAction::FetchVolumeInfo { .. }
+        | PendingAction::FetchProjectInfo(_)
         | PendingAction::FetchOperations
         | PendingAction::FetchWarnings => i18n::t(lang, Key::MainDescribeAction),
         PendingAction::FetchLog(_)

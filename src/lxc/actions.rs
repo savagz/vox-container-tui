@@ -306,6 +306,12 @@ pub async fn assign_profiles(
     cli::run_ok(target, &["profile", "assign", name, &joined], timeout_secs).await
 }
 
+/// Línea YAML `description: "..."` con el texto escapado.
+fn description_line(description: &str) -> String {
+    let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("description: \"{escaped}\"")
+}
+
 /// La `description` de un perfil es un campo de metadata, no una config key: no
 /// existe un `profile set <name> description=...`. La única vía es `profile
 /// edit`, que sin tty lee el YAML completo de stdin — así que hay que traer el
@@ -320,8 +326,7 @@ pub async fn set_profile_description(
     let raw = cli::run(target, &["profile", "show", name], timeout_secs).await?;
     let yaml = String::from_utf8_lossy(&raw).into_owned();
 
-    let escaped = description.replace('\\', "\\\\").replace('"', "\\\"");
-    let new_line = format!("description: \"{escaped}\"");
+    let new_line = description_line(description);
 
     let has_description_line = yaml.lines().any(|l| l.starts_with("description:"));
     let mut patched = if has_description_line {
@@ -336,6 +341,80 @@ pub async fn set_profile_description(
 
     cli::run_with_stdin(target, &["profile", "edit", name], patched.as_bytes(), timeout_secs).await?;
     Ok(())
+}
+
+/// Argumentos de `lxc project create <name> -c clave=valor...`.
+pub fn project_create_args(name: &str, config: &[(String, String)]) -> Vec<String> {
+    let mut args = vec!["project".to_string(), "create".to_string(), name.to_string()];
+    for (key, value) in config {
+        args.push("-c".to_string());
+        args.push(format!("{key}={value}"));
+    }
+    args
+}
+
+/// La descripción va por stdin como YAML: el flag `--description` sólo existe
+/// en Incus, y los dos clientes combinan el YAML con los `-c` si éste no trae
+/// `config`.
+pub async fn create_project(
+    target: &Target,
+    name: &str,
+    description: Option<&str>,
+    config: &[(String, String)],
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    let args = project_create_args(name, config);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let yaml = description.map(description_line).unwrap_or_default();
+    cli::run_with_stdin(target, &refs, yaml.as_bytes(), timeout_secs).await?;
+    Ok(())
+}
+
+/// Un proyecto con perfiles propios nace con el perfil `default` vacío, y sin
+/// disco raíz no se puede crear ninguna instancia en él. Sólo LXD acepta
+/// `project create --storage/--network`: `profile device add` sirve en ambos.
+/// `target` tiene que apuntar al proyecto nuevo.
+pub async fn add_default_profile_devices(
+    target: &Target,
+    pool: Option<&str>,
+    network: Option<&str>,
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    let add = ["profile", "device", "add", "default"];
+    if let Some(pool) = pool {
+        let pool = format!("pool={pool}");
+        cli::run_ok(target, &[&add[..], &["root", "disk", "path=/", &pool]].concat(), timeout_secs).await?;
+    }
+    if let Some(network) = network {
+        let network = format!("network={network}");
+        cli::run_ok(target, &[&add[..], &["eth0", "nic", "name=eth0", &network]].concat(), timeout_secs).await?;
+    }
+    Ok(())
+}
+
+/// Argumentos de `lxc project set <name> <clave>=<valor>...`. Van todos los
+/// pares juntos: el servidor valida la config completa (p. ej. `restricted`
+/// depende de `features.profiles`), y de a uno podría rechazar un paso
+/// intermedio.
+pub fn project_set_args(name: &str, pairs: &[(String, String)]) -> Vec<String> {
+    let mut args = vec!["project".to_string(), "set".to_string(), name.to_string()];
+    args.extend(pairs.iter().map(|(key, value)| format!("{key}={value}")));
+    args
+}
+
+pub async fn set_project_keys(
+    target: &Target,
+    name: &str,
+    pairs: &[(String, String)],
+    timeout_secs: u64,
+) -> Result<(), LxcError> {
+    run_owned(target, &project_set_args(name, pairs), timeout_secs).await
+}
+
+/// Nunca con `--force`, que borra también todo el contenido: sin él el
+/// servidor sólo acepta proyectos vacíos.
+pub async fn delete_project(target: &Target, name: &str, timeout_secs: u64) -> Result<(), LxcError> {
+    cli::run_ok(target, &["project", "delete", name], timeout_secs).await
 }
 
 pub async fn set_limits(
@@ -798,6 +877,17 @@ mod tests {
             volume_snapshot_args(Cli::Incus, "default", "datos", None),
             v(&["storage", "volume", "snapshot", "create", "default", "datos"])
         );
+    }
+
+    #[test]
+    fn proyecto_crear_y_configurar_mandan_todo_en_un_comando() {
+        let pairs = [("features.images".to_string(), "true".to_string()), ("restricted".to_string(), "false".to_string())];
+        assert_eq!(
+            project_create_args("lab", &pairs),
+            v(&["project", "create", "lab", "-c", "features.images=true", "-c", "restricted=false"])
+        );
+        assert_eq!(project_set_args("lab", &pairs), v(&["project", "set", "lab", "features.images=true", "restricted=false"]));
+        assert_eq!(description_line(r#"a "b" \c"#), r#"description: "a \"b\" \\c""#);
     }
 
     #[test]

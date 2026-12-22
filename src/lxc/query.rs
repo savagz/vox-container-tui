@@ -93,6 +93,16 @@ fn parse_current_project(csv: &str) -> Option<String> {
         .find_map(|name| name.split_once(" (").map(|(name, _)| name.to_string()))
 }
 
+/// `lxc project show <name>` — config del proyecto (popup de `i` en el selector).
+pub async fn project_show(target: &Target, name: &str, timeout_secs: u64) -> Result<String, LxcError> {
+    text(target, &["project", "show", name], timeout_secs).await
+}
+
+/// `lxc project info <name>` — límites del proyecto y cuánto lleva usado.
+pub async fn project_info(target: &Target, name: &str, timeout_secs: u64) -> Result<String, LxcError> {
+    text(target, &["project", "info", name], timeout_secs).await
+}
+
 /// `lxc storage show <pool>` — YAML de config del pool (driver, source,
 /// config) para el popup de la pestaña STORAGE (tecla `i`).
 pub async fn storage_show(target: &Target, pool: &str, timeout_secs: u64) -> Result<String, LxcError> {

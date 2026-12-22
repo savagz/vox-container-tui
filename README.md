@@ -169,6 +169,20 @@ Press `F2` to choose the LXD/Incus project to work on. From then on every comman
 
 When there is more than one project, the header and the confirmation dialogs show the active one. Networks, images and profiles that a project inherits from `default` are marked as such: changing or deleting them affects `default`.
 
+The same dialog manages projects:
+
+| Key                   | Action                                             |
+|-----------------------|----------------------------------------------------|
+| `Enter`               | Work on the selected project                       |
+| `n`                   | Create a project                                   |
+| `i`                   | Show its configuration and limit usage             |
+| `o`                   | Set configuration keys (`limits.*`, `restricted`)  |
+| `Delete`, `Backspace` | Delete it (asks to type the name)                  |
+
+- A project with its own profiles starts with an empty `default` profile, and no instance can be created without a root disk. The creation form adds the storage pool and network you pick to that profile.
+- Projects with their own networks need OVN.
+- Only empty projects can be deleted; `--force` is never used. The `default` project, the active one and the current project of your client cannot be deleted from the TUI.
+
 ## Configuration
 
 VOXContainerTUI works without any configuration file. Settings can be edited from the overlay opened with `c`, and changes apply immediately without restarting.

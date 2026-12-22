@@ -169,6 +169,21 @@ pub enum PendingAction {
     FetchOperations,
     /// `lxc warning list` para el popup de LOGS.
     FetchWarnings,
+    /// `lxc project create` y, si se eligieron, el disco raíz y la red del
+    /// perfil `default` del proyecto nuevo.
+    CreateProject {
+        name: String,
+        description: Option<String>,
+        config: Vec<(String, String)>,
+        pool: Option<String>,
+        network: Option<String>,
+    },
+    /// `lxc project set <name> <clave>=<valor>...`.
+    SetProjectKeys { name: String, pairs: Vec<(String, String)> },
+    /// `lxc project delete <name>`, sin `--force`.
+    DeleteProject(String),
+    /// `lxc project show` + `lxc project info` para el popup del selector.
+    FetchProjectInfo(String),
 }
 
 #[derive(Debug, Clone)]
@@ -187,6 +202,7 @@ pub enum ConfirmAction {
     /// Desconectar deja a la instancia sin esa red: se confirma tipeando el
     /// nombre de la instancia, no el de la red.
     DetachNetwork { network: String, instance: String, device: Option<String> },
+    DeleteProject(String),
 }
 
 /// Modal de confirmación destructiva: exige tipear el nombre exacto de la
@@ -233,6 +249,8 @@ pub enum FormKind {
     ImportImage,
     SnapshotVolume,
     MoveVolume,
+    NewProject,
+    ProjectConfigKeys,
 }
 
 /// Formulario genérico de 1-3 campos para crear/clonar/snapshotear/limitar. El
@@ -313,12 +331,24 @@ impl ImageCatalogState {
     }
 }
 
-/// Selector de proyecto (`F2`). Guarda la lista tal como estaba al abrirlo: un
-/// refresco del inventario no debe mover las filas bajo el cursor.
+/// Selector y administración de proyectos (`F2`). Tiene su propia copia de la
+/// lista: un refresco del inventario la actualiza con `update`, que deja el
+/// cursor sobre el mismo proyecto aunque cambien las filas.
 #[derive(Debug, Clone)]
 pub struct ProjectPicker {
     pub projects: Vec<ProjectInfo>,
     pub row: usize,
+}
+
+impl ProjectPicker {
+    fn update(&mut self, projects: Vec<ProjectInfo>) {
+        let selected = self.projects.get(self.row).map(|p| p.name.clone());
+        self.row = projects
+            .iter()
+            .position(|p| Some(&p.name) == selected.as_ref())
+            .unwrap_or_else(|| self.row.min(projects.len().saturating_sub(1)));
+        self.projects = projects;
+    }
 }
 
 pub struct App {
@@ -456,6 +486,12 @@ impl App {
             AppEvent::InventoryUpdated(inventory) => {
                 self.inventory = inventory;
                 self.lxc_error = None;
+                // Lista vacía = no se pudo leer esta vez: se conserva la que hay.
+                if let Some(picker) = self.project_picker.as_mut()
+                    && !self.inventory.projects.is_empty()
+                {
+                    picker.update(self.inventory.projects.clone());
+                }
             }
             AppEvent::InstanceLog { name, log } => {
                 self.log_loading = false;
@@ -524,12 +560,12 @@ impl App {
             .is_some_and(|p| p.inherits(feature))
     }
 
-    /// Proyecto al que pertenece lo que se está por confirmar. Los pools son
-    /// del servidor, no de un proyecto.
+    /// Proyecto al que pertenece lo que se está por confirmar. Los pools y los
+    /// propios proyectos son del servidor, no de un proyecto.
     pub fn confirm_project(&self, action: &ConfirmAction) -> Option<&str> {
         let label = self.project_label()?;
         let feature = match action {
-            ConfirmAction::DeletePool(_) => return None,
+            ConfirmAction::DeletePool(_) | ConfirmAction::DeleteProject(_) => return None,
             ConfirmAction::DeleteNetwork(_) => "features.networks",
             ConfirmAction::DeleteImage(_) => "features.images",
             ConfirmAction::DeleteProfile(_) => "features.profiles",
@@ -564,9 +600,96 @@ impl App {
                 return false;
             }
             Some(AppAction::Back | AppAction::Projects | AppAction::Quit) => return false,
+            Some(AppAction::New) => self.open_new_project_form(),
+            Some(action @ (AppAction::Info | AppAction::ConfigKeys | AppAction::Delete)) => {
+                if let Some(project) = picker.projects.get(picker.row) {
+                    self.on_project_action(action, project.name.clone());
+                }
+            }
             _ => {}
         }
         true
+    }
+
+    fn on_project_action(&mut self, action: AppAction, name: String) {
+        match action {
+            AppAction::Info => self.open_info(name.clone(), PendingAction::FetchProjectInfo(name)),
+            AppAction::ConfigKeys => {
+                self.form = Some(ActionForm::new(
+                    FormKind::ProjectConfigKeys,
+                    name,
+                    vec![i18n::t(self.lang, Key::FormLabelConfigKeys)],
+                    vec![String::new()],
+                ));
+            }
+            AppAction::Delete => {
+                // Borrar el proyecto en uso dejaría a la TUI sobre uno que no
+                // existe; borrar el actual del cliente se lo cambia al usuario
+                // también fuera de la TUI.
+                let refused = if name == DEFAULT_PROJECT {
+                    Some(Key::ToastDefaultProjectUndeletable)
+                } else if [self.active_project(), self.inventory.current_project.as_deref()].contains(&Some(&name)) {
+                    Some(Key::ToastActiveProjectUndeletable)
+                } else {
+                    None
+                };
+                if let Some(reason) = refused {
+                    self.toast = Some((i18n::t(self.lang, reason).to_string(), Status::Warning));
+                    return;
+                }
+                self.confirm = Some(ConfirmState {
+                    action: ConfirmAction::DeleteProject(name.clone()),
+                    expected: name,
+                    input: String::new(),
+                    message: i18n::t(self.lang, Key::ConfirmDeleteProject).to_string(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn open_new_project_form(&mut self) {
+        // Un campo vacío = no agregar ese device al perfil.
+        let optional = |names: Vec<String>| -> Vec<String> {
+            if names.is_empty() { names } else { names.into_iter().chain([String::new()]).collect() }
+        };
+        let pools = optional(self.inventory.pools.iter().map(|p| p.name.clone()).collect());
+        // Sin redes propias el proyecto nuevo usa las de `default`: sólo sirven
+        // las de esta lista si son justamente ésas.
+        let shared = self.active_project() == Some(DEFAULT_PROJECT) || self.inherits("features.networks");
+        let networks =
+            optional(self.inventory.networks.iter().filter(|n| shared && n.managed).map(|n| n.name.clone()).collect());
+        let first = |options: &[String]| options.first().cloned().unwrap_or_default();
+        let booleans = || vec!["true".to_string(), "false".to_string()];
+        self.form = Some(
+            ActionForm::new(
+                FormKind::NewProject,
+                String::new(),
+                vec![
+                    i18n::t(self.lang, Key::ColName),
+                    i18n::t(self.lang, Key::FormLabelProjectDescription),
+                    i18n::t(self.lang, Key::FormLabelProjectImages),
+                    i18n::t(self.lang, Key::FormLabelProjectProfiles),
+                    i18n::t(self.lang, Key::FormLabelProjectNetworks),
+                    i18n::t(self.lang, Key::FormLabelProjectPool),
+                    i18n::t(self.lang, Key::FormLabelProjectNetwork),
+                ],
+                vec![
+                    String::new(),
+                    String::new(),
+                    "true".to_string(),
+                    "true".to_string(),
+                    "false".to_string(),
+                    first(&pools),
+                    first(&networks),
+                ],
+            )
+            .with_select(2, booleans())
+            .with_select(3, booleans())
+            .with_select(4, booleans())
+            .with_select(5, pools)
+            .with_select(6, networks),
+        );
     }
 
     /// Pasa a trabajar sobre `name`. Todo lo leído del proyecto anterior se
@@ -1899,6 +2022,7 @@ impl App {
                         ConfirmAction::DetachNetwork { network, instance, device } => {
                             PendingAction::DetachNetwork { network, instance, device }
                         }
+                        ConfirmAction::DeleteProject(name) => PendingAction::DeleteProject(name),
                     });
                     false
                 } else {
@@ -2367,6 +2491,43 @@ impl App {
                     volume: volume.to_string(),
                     dest_pool,
                 });
+            }
+            FormKind::NewProject => {
+                let name = form.values[0].trim().to_string();
+                if name.is_empty() {
+                    self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrProjectNameRequired)));
+                    return;
+                }
+                let enabled = |i: usize| form.values[i].trim() == "true";
+                let (own_profiles, own_networks) = (enabled(3), enabled(4));
+                let config = ["features.images", "features.profiles", "features.networks"]
+                    .iter()
+                    .zip([2, 3, 4])
+                    .map(|(key, i)| (key.to_string(), enabled(i).to_string()))
+                    .collect();
+                // Sin perfiles propios, el perfil `default` que se ve desde el
+                // proyecto es el del proyecto `default`: no hay que tocarlo. Con
+                // redes propias, la red elegida no existe en el proyecto nuevo.
+                let pool = non_empty(&form.values[5]).filter(|_| own_profiles);
+                let network = non_empty(&form.values[6]).filter(|_| own_profiles && !own_networks);
+                self.pending = Some(PendingAction::CreateProject {
+                    name,
+                    description: non_empty(&form.values[1]),
+                    config,
+                    pool,
+                    network,
+                });
+            }
+            FormKind::ProjectConfigKeys => {
+                let Some(pairs) = parse_pairs(&form.values[0]) else {
+                    self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrConfigKeysInvalid)));
+                    return;
+                };
+                if pairs.is_empty() {
+                    self.form = Some(with_error(form, i18n::t(self.lang, Key::FormErrConfigKeysRequired)));
+                    return;
+                }
+                self.pending = Some(PendingAction::SetProjectKeys { name: form.target.clone(), pairs });
             }
             FormKind::EditProfileDescription => {
                 let description = form.values[0].trim().to_string();
